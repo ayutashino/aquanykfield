@@ -1,0 +1,3916 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AquaNYK フィールドツール</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<!-- xlsx-js-style: セル装飾(罫線・色・太字)対応版SheetJS。読めない場合は通常版にフォールバック -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.min.js"></script>
+<script>
+  if (typeof XLSX === 'undefined') {
+    document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"><\/script>');
+  }
+</script>
+<!-- ExcelJS: 日報への航跡図(画像)埋め込みに使用 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<!-- 日報PDF出力(日本語対応のため画面イメージからPDF化) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- まとめ出力(記録ごとの日報を1つのZIPに) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<!-- 生物名シード辞書(和名・BISMaL参考)。使うたびローカル辞書へ学習される -->
+<script src="species_dict.js" onerror="window.SPECIES_SEED=window.SPECIES_SEED||[];"></script>
+<!-- 水族館データ統合システム連携(共有の受信箱 intake_inbox へ送信)。オフライン時は読み込まれず、連携は無効(記録は通常どおり動作) -->
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script>
+/* AquaNYK 統合サービスと同一プロジェクトの firebaseConfig(同じ園館データを共有)。
+   ※ apiKey等はクライアント公開情報で、アクセス制御はFirebaseのセキュリティルールで行われます。 */
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDnSO2uO2GCNLLlnI9g82dGLB9A6gliZUs",
+  authDomain: "aquanyk-prototype.firebaseapp.com",
+  projectId: "aquanyk-prototype",
+  storageBucket: "aquanyk-prototype.firebasestorage.app",
+  messagingSenderId: "993952457787",
+  appId: "1:993952457787:web:ba81af53d0a73809abe81e",
+  measurementId: "G-4Z37B0W7X3"
+};
+</script>
+<!-- ローカル等深線(J-EGG500から生成)。フォルダ参照(contours/)でも平坦化(ルート)でも読めるよう2経路 -->
+<script src="contours/index.js" onerror="window.__contourFlat=1;var s=document.createElement('script');s.src='index.js';document.head.appendChild(s);"></script>
+<style>
+  :root {
+    --blue: #0284c7; --blue-light: #0ea5e9; --bg: #f0f7fa;
+    --card: #ffffff; --border: #d3e2ea; --text: #0f172a; --sub: #64748b;
+    --red: #dc2626; --amber-bg: #fef3c7; --amber: #b45309;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+    background: var(--bg); color: var(--text); padding-bottom: 80px;
+  }
+  header {
+    background: var(--blue); color: #fff; padding: 14px 16px;
+    font-size: 18px; font-weight: 700; position: sticky; top: 0; z-index: 10;
+  }
+  header small { font-weight: 400; opacity: .85; font-size: 12px; margin-left: 8px; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  /* タブ */
+  nav {
+    position: fixed; bottom: 0; left: 0; right: 0; display: flex;
+    background: #fff; border-top: 1px solid var(--border); z-index: 10;
+  }
+  nav button {
+    flex: 1; padding: 12px 4px 14px; border: none; background: none;
+    font-size: 13px; color: var(--sub); cursor: pointer;
+  }
+  nav button.active { color: var(--blue); font-weight: 700; }
+  nav button .ico { display: block; font-size: 22px; margin-bottom: 2px; }
+  /* フォーム */
+  .field { margin-bottom: 16px; }
+  .section-toggle { width: 100%; text-align: left; background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; border-radius: 8px; padding: 12px 14px; font-size: 15px; font-weight: 700; margin-bottom: 14px; cursor: pointer; }
+  .edit-modal { position: fixed; inset: 0; background: var(--bg); z-index: 2000; display: flex; flex-direction: column; }
+  .edit-modal.hidden { display: none; }
+  .edit-modal-head { background: var(--blue); color: #fff; padding: 14px 16px; font-size: 18px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+  .edit-modal-body { flex: 1; overflow-y: auto; padding: 16px; max-width: 640px; width: 100%; margin: 0 auto; }
+  .edit-modal-foot { padding: 12px 16px; border-top: 1px solid var(--border); background: #fff; max-width: 640px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+  .field label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 5px; }
+  .field .req { color: var(--red); }
+  input[type=text], input[type=number], input[type=date], input[type=time], textarea, select {
+    width: 100%; padding: 11px 12px; font-size: 16px; border: 1px solid var(--border);
+    border-radius: 8px; background: #fff;
+  }
+  textarea { min-height: 72px; resize: vertical; }
+  .row { display: flex; gap: 8px; }
+  .row > :first-child { flex: 1; }
+  .row-even > * { flex: 1; min-width: 0; }
+  .btn {
+    background: var(--blue-light); color: #fff; border: none; border-radius: 8px;
+    padding: 11px 16px; font-size: 15px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .btn.gray { background: #94a3b8; }
+  .btn.red { background: var(--red); }
+  .btn.big { width: 100%; padding: 15px; font-size: 17px; border-radius: 12px; background: var(--blue); }
+  .btn.outline { background: #fff; color: var(--blue); border: 1.5px solid var(--blue); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    border: 1px solid var(--border); border-radius: 20px; padding: 9px 16px;
+    background: #fff; font-size: 15px; cursor: pointer;
+  }
+  .chip.on { background: var(--blue-light); border-color: var(--blue-light); color: #fff; font-weight: 600; }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .thumbs img {
+    width: 72px; height: 72px; object-fit: cover; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border);
+  }
+  /* カード */
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; margin-bottom: 10px; cursor: pointer;
+  }
+  .card .head { display: flex; justify-content: space-between; align-items: center; }
+  .card .date { font-weight: 700; font-size: 16px; }
+  .card .place { color: var(--blue); font-size: 14px; margin-top: 2px; }
+  .card .sum { font-size: 14px; color: #334155; margin-top: 4px; }
+  .sp-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .sp-chip { font-size: 11px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; border-radius: 8px; padding: 1px 7px; }
+  .sp-chip.more { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  @keyframes gpspulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+  .card .meta { font-size: 13px; color: var(--sub); margin-top: 4px; }
+  .empty { text-align: center; color: var(--sub); padding: 48px 16px; line-height: 1.7; }
+  /* 詳細 */
+  .detail-item { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .detail-item .k { font-size: 12px; color: var(--sub); }
+  .detail-item .v { font-size: 16px; margin-top: 2px; white-space: pre-wrap; }
+  .detail-item .v.none { color: #cbd5e1; }
+  h2 { font-size: 18px; margin-bottom: 14px; }
+  h3 { font-size: 15px; margin: 20px 0 10px; color: #334155; }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .badge { font-size: 11px; background: var(--amber-bg); color: var(--amber); border-radius: 8px; padding: 2px 8px; }
+  .note { font-size: 12px; color: var(--sub); line-height: 1.6; margin-top: 6px; }
+  .search { margin-bottom: 12px; }
+  .hidden { display: none !important; }
+  .field-list-item {
+    display: flex; justify-content: space-between; align-items: center;
+    background: #fff; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; margin-bottom: 6px; font-size: 14px;
+  }
+  .field-list-item .t { color: var(--sub); font-size: 12px; }
+  dialog {
+    border: none; border-radius: 14px; padding: 20px; max-width: 560px; width: 92%;
+    max-height: 85vh; overflow-y: auto;
+  }
+  dialog::backdrop { background: rgba(15, 23, 42, .5); }
+  .toast {
+    position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
+    background: #0f172a; color: #fff; padding: 10px 20px; border-radius: 20px;
+    font-size: 14px; z-index: 100; opacity: 0; transition: opacity .3s; pointer-events: none;
+  }
+  .toast.show { opacity: .92; }
+  /* 観察ログ */
+  .obs-row {
+    display: flex; gap: 5px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;
+    background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 6px;
+  }
+  .obs-row input { padding: 8px; font-size: 14px; border: 1px solid #e2e8f0; border-radius: 6px; }
+  .obs-row input[type=time] { width: 108px; }
+  .obs-row .obs-num { width: 76px; }
+  .obs-row .obs-rem { flex: 1; min-width: 130px; }
+  .obs-no {
+    background: var(--blue-light); color: #fff; border-radius: 10px; font-size: 11px;
+    min-width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .obs-del {
+    border: none; background: #fee2e2; color: var(--red); border-radius: 6px;
+    width: 30px; height: 30px; cursor: pointer; font-size: 13px;
+  }
+  .obs-add {
+    background: #e0f2fe; border: 1px dashed #7dd3fc; border-radius: 10px;
+    padding: 12px; margin-top: 8px;
+  }
+  .obs-add input { background: #fff; }
+  .mic-sm { padding: 8px 10px; font-size: 14px; }
+  .field-move { border: none; background: #e2e8f0; border-radius: 6px; width: 30px; height: 30px; cursor: pointer; font-size: 13px; margin-left: 4px; }
+  .depth-label { background: transparent; border: none; box-shadow: none; color: #1d4ed8; font-weight: 700; font-size: 11px; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+  /* 縮尺バーを見やすく(白背景+枠) */
+  .leaflet-control-scale-line { background: rgba(255,255,255,0.85) !important; color: #0f172a !important; border: 1px solid #64748b !important; border-top: none !important; font-weight: 600; padding: 1px 6px; }
+  .leaflet-control-scale { margin-bottom: 46px !important; margin-left: 8px !important; }
+  .track-label { background: rgba(255,255,255,0.9) !important; border: 1px solid #94a3b8 !important; color: #0f172a !important; font-size: 11px !important; font-weight: 700; padding: 1px 5px !important; box-shadow: none !important; }
+  .track-label::before { display: none !important; }
+  .obs-timeline { border-left: 3px solid var(--blue-light); margin-left: 6px; padding-left: 12px; }
+  .obs-tl-item { margin-bottom: 8px; }
+  .obs-tl-time { font-weight: 700; color: var(--blue); font-size: 14px; }
+  .obs-tl-env { color: var(--sub); font-size: 12px; margin-left: 6px; }
+  .obs-tl-rem { font-size: 14px; margin-top: 1px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>🌊 AquaNYK フィールドツール<small>調査・採集記録</small></header>
+<main>
+  <!-- 記録タブ -->
+  <section id="tab-entry">
+    <h2 id="entry-title">新しい記録</h2>
+    <div id="entry-form"></div>
+    <button class="btn big" onclick="saveEntry()">保存</button>
+    <button class="btn gray big" id="cancel-edit" style="margin-top:8px" onclick="cancelEdit()">編集をやめる</button>
+  </section>
+
+  <!-- 履歴タブ -->
+  <section id="tab-history" class="hidden">
+    <h2>履歴</h2>
+    <div class="toolbar">
+      <button class="btn outline" onclick="toggleSelectMode()" id="select-mode-btn">☑ まとめて選択</button>
+      <button class="btn outline" onclick="exportExcel()">📤 Excel出力</button>
+      <button class="btn outline" onclick="document.getElementById('excel-file').click()">📥 Excel取込</button>
+      <input type="file" id="excel-file" accept=".xlsx,.xls" class="hidden" onchange="importExcel(this)">
+    </div>
+    <div id="bulk-bar" class="hidden" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:10px;padding:10px;margin-bottom:10px">
+      <span id="bulk-count" style="font-weight:700;color:#0369a1">0件選択</span>
+      <button class="btn" style="padding:6px 12px" onclick="selectAllHistory()">全選択</button>
+      <button class="btn gray" style="padding:6px 12px" onclick="clearHistorySelection()">解除</button>
+      <button class="btn" style="background:#059669;padding:6px 12px" onclick="exportBulkExcel([...selectedIds])">📄 まとめてExcel</button>
+      <button class="btn" style="background:#dc2626;padding:6px 12px" onclick="exportBulkPDF([...selectedIds])">📄 まとめてPDF</button>
+    </div>
+    <input type="text" class="search" id="search" placeholder="🔍 検索(海域・船名・観察内容など)" oninput="renderHistory()">
+    <div id="history-list"></div>
+  </section>
+
+  <!-- 地図タブ -->
+  <section id="tab-map" class="hidden">
+    <h2>調査マップ</h2>
+    <div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <select id="map-filter" onchange="onMapFilterMode(this.value)" style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:14px;background:#fff"></select>
+      <span id="map-range" style="display:none;align-items:center;gap:6px">
+        <input type="date" id="map-from" onchange="mapFilter.from=this.value; renderMapTab()" style="border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:14px">
+        <span>〜</span>
+        <input type="date" id="map-to" onchange="mapFilter.to=this.value; renderMapTab()" style="border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:14px">
+      </span>
+      <button class="btn outline" onclick="openTrackExport()">📤 航跡を重ねて出力</button>
+    </div>
+    <div id="map-canvas" style="height:58vh;border-radius:12px;border:1px solid var(--border)"></div>
+    <p class="note" id="map-note">📍 青ピン=調査地点(タップで詳細) / 青線=GPSログ(航跡) / 🟠=観察ログの推定地点(航跡と時刻を照合)。地図タイルの表示にはインターネット接続が必要です。</p>
+  </section>
+
+  <!-- 逆引きタブ -->
+  <section id="tab-search" class="hidden">
+    <h2>逆引き検索</h2>
+    <div class="toolbar" style="margin-bottom:8px;gap:6px">
+      <button id="sm-species" class="btn" onclick="setSearchMode('species')" style="flex:1;font-size:13px">🐟 出現生物</button>
+      <button id="sm-place" class="btn outline" onclick="setSearchMode('place')" style="flex:1;font-size:13px">📍 海域・場所</button>
+      <button id="sm-collect" class="btn outline" onclick="setSearchMode('collect')" style="flex:1;font-size:13px">🪣 採集(搬入)</button>
+    </div>
+    <input type="text" id="lookup-q" placeholder="生物名・海域・場所名で絞り込み" oninput="renderSearchTab()"
+      style="width:100%;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:15px;margin-bottom:8px">
+    <p class="note" id="lookup-note" style="margin:0 0 8px"></p>
+    <div id="lookup-list"></div>
+    <div id="lookup-detail" class="hidden"></div>
+  </section>
+
+  <!-- 設定タブ -->
+  <section id="tab-settings" class="hidden">
+    <h2>設定</h2>
+    <h3>記録項目のカスタマイズ</h3>
+    <div id="field-list"></div>
+    <div class="card" style="cursor:default">
+      <div class="field"><label>項目名</label><input type="text" id="nf-label" placeholder="例: 潮流"></div>
+      <div class="field"><label>種類</label>
+        <select id="nf-type">
+          <option value="text">テキスト(1行)</option>
+          <option value="multiline">テキスト(複数行)</option>
+          <option value="number">数値</option>
+          <option value="select">選択式</option>
+          <option value="date">日付</option>
+          <option value="time">時刻</option>
+        </select>
+      </div>
+      <div class="field"><label>単位(任意)</label><input type="text" id="nf-unit" placeholder="例: kt"></div>
+      <div class="field"><label>選択肢(選択式のとき。「,」区切り)</label><input type="text" id="nf-options" placeholder="例: 速い,普通,遅い"></div>
+      <button class="btn" onclick="addField()">＋ 項目を追加</button>
+    </div>
+    <h3>海しる連携(等深線)</h3>
+    <div class="card" style="cursor:default">
+      <div class="field">
+        <label>海しるAPI サブスクリプションキー</label>
+        <input type="text" id="msil-key" placeholder="発行されたキーを入力">
+      </div>
+      <button class="btn" onclick="saveMsilKey()">保存</button>
+      <p class="note">キーを設定すると、地図と日報の航跡図に海上保安庁「海しる」の等深線(20/50/100/150/200m)が重なります。キーは無料で、海上保安庁海洋情報部の問い合わせフォームから「海しるAPIサブスクリプションキー発行依頼」として申請できます(開発者ポータル portal.msil.go.jp の「利用方法」参照。掲載されている試用キーでも動作確認できます)。<br>※ 等深線データは1回の読み込みで数MB程度の通信が発生します。</p>
+    </div>
+    <h3>水族館システム連携(クラウド受信箱)</h3>
+    <div class="card" id="fb-card" style="cursor:default"><p class="note">読み込み中…</p></div>
+
+    <h3>データ</h3>
+    <div class="toolbar">
+      <button class="btn outline" onclick="backupJson()">💾 バックアップ(JSON)</button>
+      <button class="btn outline" onclick="document.getElementById('json-file').click()">♻️ 復元</button>
+      <input type="file" id="json-file" accept=".json" class="hidden" onchange="restoreJson(this)">
+    </div>
+    <p class="note" id="stats"></p>
+    <p class="note">※ データはアプリ内(IndexedDB)に大容量オフライン保存されます(数百件・写真も可)。バックアップの「💾 バックアップ(JSON)」を書き出し、iOSの「ファイルに保存」でGoogle Driveフォルダを選べばクラウド保存できます。定期的なバックアップを推奨します。</p>
+  </section>
+</main>
+
+<!-- 詳細ダイアログ -->
+<dialog id="detail-dialog">
+  <h2 style="margin-bottom:12px">記録の詳細</h2>
+  <div id="detail-body"></div>
+  <div class="row row-even" style="margin-top:14px">
+    <button class="btn" style="background:#059669" onclick="exportReport()">📄 Excel</button>
+    <button class="btn" style="background:#dc2626" onclick="exportReportPDF()">📄 PDF</button>
+    <button class="btn" style="background:#7c3aed" onclick="showMapFor(detailId)">🗺 地図</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button class="btn big" style="background:#0d9488" onclick="reRecord()">🔄 再記録(この記録の続きを記録)</button>
+  </div>
+  <div class="row row-even" style="margin-top:8px">
+    <button class="btn" onclick="editFromDetail()">✏️ 編集</button>
+    <button class="btn red" onclick="deleteFromDetail()">🗑 削除</button>
+    <button class="btn gray" onclick="document.getElementById('detail-dialog').close()">閉じる</button>
+  </div>
+</dialog>
+
+<!-- 写真の拡大表示(独立の全画面ダイアログ。ピンチで拡大・ドラッグで移動・✕/外側で閉じる) -->
+<dialog id="photo-viewer" onclick="if(event.target.id==='photo-viewer')closePhoto()"
+  style="border:none;padding:0;margin:0;position:fixed;inset:0;width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;background:#000;overflow:hidden;touch-action:none">
+  <img id="photo-viewer-img" src="" alt=""
+    ontouchstart="pvTouchStart(event)" ontouchmove="pvTouchMove(event)" ontouchend="pvTouchEnd(event)"
+    style="position:absolute;top:50%;left:50%;max-width:100vw;max-height:100dvh;transform:translate(-50%,-50%);transform-origin:center center;touch-action:none;will-change:transform">
+  <button onclick="event.stopPropagation();closePhoto()"
+    style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:16px;background:rgba(255,255,255,.95);color:#111;border:none;width:46px;height:46px;border-radius:23px;font-size:24px;font-weight:bold;box-shadow:0 2px 8px rgba(0,0,0,.5);z-index:2">✕</button>
+  <div style="position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);left:0;right:0;text-align:center;color:#fff;font-size:13px;opacity:.8;pointer-events:none">ピンチで拡大 / ダブルタップで戻す / 外側か✕で閉じる</div>
+</dialog>
+
+<!-- 履歴編集の独立画面(記録するタブとは分離) -->
+<div id="edit-modal" class="edit-modal hidden">
+  <div class="edit-modal-head">
+    <span>📝 記録の編集</span>
+    <button class="btn gray" style="padding:6px 14px" onclick="cancelEdit()">✕ 閉じる</button>
+  </div>
+  <div id="edit-form-body" class="edit-modal-body"></div>
+  <div class="edit-modal-foot">
+    <button class="btn big" onclick="saveEntry()">保存</button>
+    <button class="btn red big" style="margin-top:8px" onclick="deleteFromEdit()">🗑 この記録を削除</button>
+  </div>
+</div>
+
+<!-- 航跡を重ねて出力(選択ダイアログ) -->
+<dialog id="track-export-dialog">
+  <h2 style="margin-bottom:8px">航跡を重ねて出力</h2>
+  <p class="note" id="track-export-note" style="margin-bottom:8px">重ねたい調査を選び、1枚の地図画像として出力します。</p>
+  <div class="row" style="margin-bottom:6px;gap:8px">
+    <button class="btn gray" style="flex:0 0 auto;padding:4px 12px" onclick="setAllTrackChk(true)">全選択</button>
+    <button class="btn gray" style="flex:0 0 auto;padding:4px 12px" onclick="setAllTrackChk(false)">全解除</button>
+  </div>
+  <div id="track-export-list" style="max-height:50vh;overflow-y:auto"></div>
+  <div class="row row-even" style="margin-top:14px">
+    <button class="btn" style="background:#059669" onclick="runTrackExport('png')">📤 PNG画像</button>
+    <button class="btn" style="background:#0284c7" onclick="runTrackExport('geojson')">🗺 GeoJSON</button>
+    <button class="btn gray" onclick="document.getElementById('track-export-dialog').close()">閉じる</button>
+  </div>
+  <p class="note" style="margin-top:6px">GeoJSONはQGIS等のGISソフトで読み込めます(航跡=線、観察地点=点)。</p>
+</dialog>
+
+<div class="toast" id="toast"></div>
+<!-- GPSログ稼働バッジ(記録中は常に画面上部に表示。タップで記録画面へ) -->
+<div id="gps-badge"
+  ontouchstart="gpsBadgeDown(event)" ontouchend="gpsBadgeUp()" ontouchmove="gpsBadgeCancel()"
+  onmousedown="gpsBadgeDown(event)" onmouseup="gpsBadgeUp()" onmouseleave="gpsBadgeCancel()"
+  onclick="gpsBadgeClick()"
+  style="display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;background:#059669;color:#fff;padding:6px 14px;border-radius:20px;font-size:13px;font-weight:bold;box-shadow:0 2px 10px rgba(0,0,0,.35);cursor:pointer;align-items:center;gap:7px;-webkit-user-select:none;user-select:none">
+  <span style="width:9px;height:9px;border-radius:50%;background:#fff;animation:gpspulse 1.1s infinite"></span>
+  <span id="gps-badge-text">GPSログ記録中</span>
+</div>
+<!-- 観察ログへ即戻るボタン(調査中は常時右下に表示。他タブ/スクロール中でも1タップで観察ログ入力へ) -->
+<button id="quick-obs" onclick="jumpToObsLog()" style="display:none;position:fixed;right:14px;bottom:80px;z-index:9998;background:#0891b2;color:#fff;border:none;padding:12px 16px;border-radius:26px;font-size:15px;font-weight:bold;box-shadow:0 3px 12px rgba(0,0,0,.4);cursor:pointer;align-items:center;gap:6px">
+  <span id="quick-obs-text">⏱ 観察ログへ</span>
+</button>
+<nav>
+  <button id="nav-entry" class="active" onclick="showTab('entry')"><span class="ico">✏️</span>記録する</button>
+  <button id="nav-history" onclick="showTab('history')"><span class="ico">📋</span>履歴</button>
+  <button id="nav-search" onclick="showTab('search')"><span class="ico">🔍</span>逆引き</button>
+  <button id="nav-map" onclick="showTab('map')"><span class="ico">🗺</span>地図</button>
+  <button id="nav-settings" onclick="showTab('settings')"><span class="ico">⚙️</span>設定</button>
+</nav>
+
+<script>
+'use strict';
+/* ========== データ層(localStorage) ========== */
+const LS_FIELDS = 'fieldlog.fields';
+const LS_RECORDS = 'fieldlog.records';
+
+const DEFAULT_FIELDS = [
+  { key:'title',      label:'タイトル', type:'text', builtin:true, placeholder:'例: 〇〇第3潜航、〇〇設置' },
+  { key:'date',       label:'日付',   type:'date',   required:true, builtin:true },
+  { key:'time',       label:'開始時刻', type:'time', builtin:true },
+  { key:'seaArea',    label:'海域',   type:'text',   builtin:true },
+  { key:'location',   label:'場所・地点名', type:'text', builtin:true },
+  { key:'purpose',    label:'目的',   type:'text', builtin:true, placeholder:'例: 生物相調査、機材設置' },
+  { key:'gpsStart',   label:'GPS座標(記録開始時)', type:'gps', builtin:true },
+  { key:'weather',    label:'天候',   type:'select', options:['晴れ','曇り','雨','雪','霧'], builtin:true },
+  { key:'wind',       label:'風',     type:'select', options:['無風','微風','弱風','強風'], builtin:true },
+  { key:'windSpeed',  label:'風速',   type:'number', unit:'m/s', builtin:true },
+  { key:'windDir',    label:'風向',   type:'select', options:['北','北東','東','南東','南','南西','西','北西'], builtin:true },
+  { key:'wave',       label:'波高',   type:'select', options:['凪','低','中','高'], builtin:true },
+  { key:'waveHeight', label:'波高(数値)', type:'number', unit:'m', builtin:true },
+  { key:'boat',       label:'使用船', type:'text',   builtin:true },
+  { key:'equipment',  label:'使用機材', type:'text', builtin:true, placeholder:'例: 水中ドローン〇〇、ROV、カメラ' },
+  { key:'crew',       label:'乗船者', type:'text',   builtin:true },
+  { key:'gpsLog',     label:'GPSログ(航跡)', type:'gpslog', builtin:true },
+  { key:'obsLog',     label:'観察ログ(時系列)', type:'obslog', builtin:true },
+  { key:'gpsEnd',     label:'GPS座標(記録終了時)', type:'gps', builtin:true },
+  { key:'caught',     label:'調査内容', type:'multiline', builtin:true },
+  { key:'visibility', label:'視界',   type:'number', unit:'m',  builtin:true },
+  { key:'photos',     label:'写真',   type:'photos', builtin:true },
+  { key:'memo',       label:'メモ',   type:'multiline', builtin:true },
+  { key:'remarks',    label:'備考',   type:'multiline', builtin:true },
+];
+
+/* 旧バージョンのデータを新様式へ移行 */
+function migrate() {
+  if (_fieldsCache) {
+    const stored = _fieldsCache;
+    const defByKey = Object.fromEntries(DEFAULT_FIELDS.map(f => [f.key, f]));
+    // 標準項目の定義(選択肢等)を最新化。ユーザーの並び順・追加項目・変更した項目名は保持
+    const fields = stored.map(f => {
+      if (f.builtin && defByKey[f.key]) { const d = { ...defByKey[f.key] }; if (f.label) d.label = f.label; return d; }
+      return f;
+    });
+    // 新しく増えた標準項目を、標準の並びで直前にある項目の後ろへ挿入
+    DEFAULT_FIELDS.forEach((def, di) => {
+      if (fields.some(f => f.key === def.key)) return;
+      let insertAt = 0;
+      for (let i = di - 1; i >= 0; i--) {
+        const idx = fields.findIndex(f => f.key === DEFAULT_FIELDS[i].key);
+        if (idx >= 0) { insertAt = idx + 1; break; }
+      }
+      fields.splice(insertAt, 0, def);
+    });
+    setFields(fields);
+  }
+  const records = getRecords();
+  let changed = false;
+  for (const r of records) {
+    const v = r.values;
+    if (v.gps && !v.gpsStart) { v.gpsStart = v.gps; delete v.gps; changed = true; }
+    if ((v.observed || v.waterTemp || v.depth) && !v.obsLog) {
+      v.obsLog = JSON.stringify([{
+        time: v.time || '', depth: v.depth || '', temp: v.waterTemp || '', remarks: v.observed || '',
+      }]);
+      delete v.observed; delete v.waterTemp; delete v.depth;
+      changed = true;
+    }
+  }
+  if (changed) setRecords(records);
+}
+
+/* 保存基盤: IndexedDB(大容量・100件以上)をメモリキャッシュ越しに使う。
+   同期APIを保つため、起動時に全件をキャッシュへ読み込む。IDB不可の環境はlocalStorageへフォールバック。 */
+let _db = null, _idbFailed = false;
+let _fieldsCache = null;   // array or null(未設定)
+let _recordsCache = [];    // array
+
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open('fieldlog', 1);
+    req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); };
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+}
+function idbGet(key) {
+  return new Promise((res, rej) => {
+    const r = _db.transaction('kv', 'readonly').objectStore('kv').get(key);
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+function idbSet(key, val) {
+  if (_idbFailed || !_db) {
+    try { localStorage.setItem(key === 'records' ? LS_RECORDS : LS_FIELDS, JSON.stringify(val)); } catch (e) { toast('保存容量が上限です'); }
+    return;
+  }
+  const tx = _db.transaction('kv', 'readwrite');
+  tx.objectStore('kv').put(val, key);
+  tx.onerror = () => toast('保存に失敗しました');
+}
+
+function getFields() { return _fieldsCache ? _fieldsCache.slice() : DEFAULT_FIELDS.slice(); }
+function setFields(fields) { _fieldsCache = fields; idbSet('fields', fields); }
+function getRecords() { return _recordsCache; }
+function setRecords(records) { _recordsCache = records; idbSet('records', records); }
+
+/* ========== 状態 ========== */
+let editingId = null;   // 編集中の記録ID
+let entryValues = {};   // 入力中の値
+let stashedNewEntry = null; // 履歴編集中に退避する「新規記録」の入力値(消えない対策)
+let headerCollapsed = localStorage.getItem('fieldlog.hdrCollapsed') === '1'; // 基本情報の折りたたみ状態
+let detailId = null;    // 詳細表示中の記録ID
+
+/* ========== ユーティリティ ========== */
+const pad = n => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const nowStr = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+
+/* 新規記録の初期値。同じ日付の記録があれば海域・場所・使用船・乗船者を引き継ぐ */
+function newEntryValues() {
+  const values = { date: todayStr(), time: nowStr() };
+  const sameDay = getRecords()
+    .filter(r => r.values.date === values.date)
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+  if (sameDay) {
+    for (const k of ['seaArea', 'location', 'boat', 'crew']) {
+      if (sameDay.values[k]) values[k] = sameDay.values[k];
+    }
+  }
+  return values;
+}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+/* ========== 出現生物: 辞書・抽出・検索 ========== */
+/* シード辞書(species_dict.js) + 使った生物の学習辞書。オフラインで動作し、
+   使うほど賢くなる。備考の自由文からも部分一致で生物名を拾う。 */
+let _speciesLearned = []; // 学習した和名(新しい順)
+
+function speciesDictAll() {
+  const seed = Array.isArray(window.SPECIES_SEED) ? window.SPECIES_SEED : [];
+  const seen = new Set(), out = [];
+  for (const n of _speciesLearned.concat(seed)) {
+    const s = String(n || '').trim();
+    if (s && !seen.has(s)) { seen.add(s); out.push(s); }
+  }
+  return out;
+}
+function persistSpecies() {
+  const arr = _speciesLearned.slice(0, 2000);
+  if (_db && !_idbFailed) { try { _db.transaction('kv', 'readwrite').objectStore('kv').put(arr, 'speciesLearned'); } catch (e) {} }
+  else { try { localStorage.setItem('fieldlog.speciesLearned', JSON.stringify(arr)); } catch (e) {} }
+}
+function learnSpecies(names) {
+  for (const n of names || []) {
+    const s = String(n || '').trim();
+    if (!s) continue;
+    const i = _speciesLearned.indexOf(s);
+    if (i >= 0) _speciesLearned.splice(i, 1);
+    _speciesLearned.unshift(s);
+  }
+  if (_speciesLearned.length > 2000) _speciesLearned.length = 2000;
+  persistSpecies();
+}
+/* カタカナ/漢字を含む2文字以上を「生物名らしい」とみなす */
+function looksLikeSpecies(s) { return s && s.length >= 2 && /[ァ-ヴー一-龠]/.test(s); }
+
+/* 「〜のなかま」「〜属の一種」等のグループ表現を剥がして基幹名を得る */
+const GROUP_SUFFIX = ['のなかまたち', 'の仲間たち', 'のなかま', 'の仲間', '属の一種', '科の一種', '目の一種', 'の一種', '属', '科', '目', '類',
+  'sp.', 'spp.', 'sp', 'spp', 'cf.', '近縁種', 'っぽいの', 'っぽい', 'みたいなの', 'らしきもの', 'らしい', '様', 'の類',
+  'の大群', 'の群れ', 'の群', '多数', 'の幼体', 'の成体', 'の稚魚', 'の卵'];
+function stripGroup(tok) {
+  let t = String(tok || '').trim(), suffix = '';
+  for (;;) {
+    let cut = false;
+    for (const suf of GROUP_SUFFIX) {
+      if (t.length > suf.length && t.endsWith(suf)) { suffix = suf + suffix; t = t.slice(0, -suf.length); cut = true; break; }
+    }
+    if (!cut) break;
+  }
+  return { base: t.trim(), suffix };
+}
+
+/* 分類群の階級接尾辞。種より上(属/科など)は「〜の一種」に正規化する */
+const RANK_SUFFIX = ['亜門', '亜綱', '亜目', '亜科', '亜属', '上科', '上目', '下目', '下綱', '門', '綱', '目', '科', '属', '種'];
+const RANK_ABOVE = new Set(['亜門', '亜綱', '亜目', '亜科', '亜属', '上科', '上目', '下目', '下綱', '門', '綱', '目', '科', '属']);
+function rankSuffixOf(t) { for (const s of RANK_SUFFIX) { if (t.length > s.length && t.endsWith(s)) return s; } return ''; }
+
+/* 1トークンを辞書照合し、表示名を返す(該当なしはnull)。
+   ・種名が付かない分類群(属/科など)や「〜のなかま/の一種」は「〜の一種」に正規化
+   ・「テンジクダイ科2」のような識別番号は重複種の区別として保持
+   ・「？」(不確実)は末尾に保持。数量表現(N匹/多数/群れ)は名前からは除く(量は別集計) */
+function normSpeciesToken(rawTok) {
+  let s = toHankaku(String(rawTok));            // 全角数字→半角(？は保持)
+  const q = /[？?]/.test(s) ? '？' : '';
+  s = s.replace(/[？?]/g, '').trim();
+  s = s.replace(/\d+\s*(匹|尾|杯|個体|個|羽|株|本|群れ|群|以上|ほど|くらい|程度|前後)/g, '').trim(); // 数量表現を除去
+  let disamb = '';
+  const dm = s.match(/^(.+?)(\d+)$/);           // 末尾の識別番号(重複種の区別)
+  if (dm) { s = dm[1].trim(); disamb = dm[2]; }
+  let unident = false;
+  outer: for (;;) {
+    for (const suf of ['属の一種', '科の一種', '目の一種', '綱の一種', '門の一種', '亜属の一種', '亜科の一種', 'の一種']) {
+      if (s.endsWith(suf)) { s = s.slice(0, s.length - suf.length) + suf.slice(0, suf.length - 3); unident = true; continue outer; } // 「の一種」だけ剥がし属/科は残す
+    }
+    for (const suf of ['のなかまたち', 'の仲間たち', 'のなかま', 'の仲間', '近縁種', 'っぽいの', 'っぽい', 'みたいなの', 'らしきもの', 'らしき', 'らしい', '様', 'の類']) {
+      if (s.length > suf.length && s.endsWith(suf)) { s = s.slice(0, -suf.length); unident = true; continue outer; }
+    }
+    for (const suf of ['の大群', 'の群れ', 'の群', '大群', '群れ', '多数', 'たくさん', 'の幼体', 'の成体', 'の稚魚', 'の卵', '幼体', '成体', '稚魚', '類']) {
+      if (s.length > suf.length && s.endsWith(suf)) { s = s.slice(0, -suf.length); continue outer; }
+    }
+    break;
+  }
+  s = s.trim();
+  if (!s) return null;
+  const set = speciesIndex().set;
+  let core = null, rank = '';
+  if (set.has(s)) { rank = rankSuffixOf(s); core = rank ? s.slice(0, -rank.length) : s; }
+  else {
+    rank = rankSuffixOf(s);
+    const base = rank ? s.slice(0, -rank.length) : s;
+    if (!looksLikeSpecies(base)) return null;
+    if (set.has(base)) core = base;
+    else {
+      const L = base.length; let cEnd = -1;
+      for (let i = 0; i < L; i++) for (let j = L; j > i + 1; j--) {
+        const sub = base.slice(i, j);
+        if (sub.length >= 3 && set.has(sub)) { if (!core || sub.length > core.length) { core = sub; cEnd = j; } break; }
+      }
+      if (!core) return null;
+      if (!rank) { const after = base.slice(cEnd); for (const rs of RANK_SUFFIX) { if (after.startsWith(rs)) { rank = rs; break; } } }
+    }
+  }
+  const ichishu = (unident || (rank && RANK_ABOVE.has(rank))) ? 'の一種' : '';
+  return core + (rank || '') + ichishu + disamb + q;
+}
+
+/* 自由文から出現生物を抽出。返り値: 和名(canonical)の配列。
+   ・辞書名がそのまま含まれれば直接ヒット
+   ・「カムリクラゲのなかま」等は接尾辞を剥がし、辞書と部分一致(双方向)でグループ名に寄せる
+   雑音を避けるため、辞書に紐づかない未知トークンは自動採用しない(専用欄で手動追加→学習で対応) */
+/* 辞書インデックス(件数が増えても高速に。学習/シードの件数が変わった時だけ再構築) */
+let _spIndex = null, _spIndexKey = '';
+function speciesIndex() {
+  const key = _speciesLearned.length + '|' + (Array.isArray(window.SPECIES_SEED) ? window.SPECIES_SEED.length : 0);
+  if (_spIndex && _spIndexKey === key) return _spIndex;
+  const dict = speciesDictAll();
+  _spIndex = { dict, set: new Set(dict), byLen: dict.slice().sort((a, b) => b.length - a.length) };
+  _spIndexKey = key;
+  return _spIndex;
+}
+function extractSpeciesNames(text) {
+  if (!text) return [];
+  const idx = speciesIndex();
+  const dict = idx.dict;
+  if (!dict.length) return [];
+  const dictSet = idx.set;
+  const byLen = idx.byLen;
+  const out = [], seen = new Set();
+  const add = name => { if (name && !seen.has(name)) { seen.add(name); out.push(name); } };
+  const norm = String(text);
+  // 1) 直接ヒット(長い名前優先)。3文字以上のみ(「サメ肌」「エビデンス」等の誤検出を防ぐ。
+  //    2文字の総称(サメ・タコ・イカ等)はトークン一致でのみ拾う)
+  for (const d of byLen) if (d.length >= 3 && norm.includes(d)) add(d);
+  // 2) トークンごとに照合。階級名(科/属など)と「？」は保持する
+  const tokens = norm.split(/[\s、,，。．・\/／\n\r()（）「」『』:：;；]+/).filter(Boolean);
+  for (const tok of tokens) {
+    const name = normSpeciesToken(tok);
+    if (name) add(name);
+  }
+  // 入れ子の親グループを抑制: 他の検出名の一部になっている名前は落とし、最も具体的な名前を残す
+  // 例: 「クロカムリクラゲ」検出時に「カムリクラゲ」「クラゲ」を重複表示しない
+  return out.filter(n => !out.some(m => m !== n && m.includes(n)));
+}
+
+/* ===== 音声/入力のゆらぎ吸収: 発話や入力語を「読み」で辞書と照合 ===== */
+/* 読み正規化(ひらがな→カタカナ、長音/中黒/空白除去) */
+function kataNorm(s) { return hira2kata(String(s || '')).replace(/[ー・　\s]/g, ''); }
+/* さらに緩い正規化(濁点/半濁点/小書きを吸収)。聞き取りの揺れに強い */
+function kataLoose(s) {
+  let t = kataNorm(s).normalize('NFD').replace(/[゙゚]/g, '').normalize('NFC');
+  return t.replace(/[ァィゥェォャュョッ]/g, ch => ({ 'ァ':'ア','ィ':'イ','ゥ':'ウ','ェ':'エ','ォ':'オ','ャ':'ヤ','ュ':'ユ','ョ':'ヨ','ッ':'ツ' }[ch]));
+}
+let _spNorm = null, _spNormKey = '';
+function speciesNorm() {
+  const key = _speciesLearned.length + '|' + (Array.isArray(window.SPECIES_SEED) ? window.SPECIES_SEED.length : 0);
+  if (_spNorm && _spNormKey === key) return _spNorm;
+  const arr = speciesDictAll().map(n => ({ n, k: kataNorm(n), kl: kataLoose(n) })).filter(o => o.k.length >= 1);
+  const map = new Map();
+  for (const o of arr) if (!map.has(o.k)) map.set(o.k, o.n);
+  _spNorm = { arr, map }; _spNormKey = key;
+  return _spNorm;
+}
+/* 編集距離(上限max超で早期打ち切り) */
+function levWithin(a, b, max) {
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > max) return max + 1;
+  let prev = new Array(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    const cur = new Array(lb + 1); cur[0] = i; let best = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      cur[j] = v; if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[lb];
+}
+/* クエリ読み(ql)と辞書読み(kl)の類似度(高いほど近い。-1は不一致) */
+function simScore(ql, kl) {
+  if (kl === ql) return 100;
+  if (ql.length >= 2 && kl.startsWith(ql)) return 92 - (kl.length - ql.length) * 0.2;
+  if (ql.length >= 2 && kl.includes(ql)) return 82 - (kl.length - ql.length) * 0.2;
+  if (kl.length >= 2 && ql.includes(kl)) return 72 - (ql.length - kl.length) * 0.4;
+  if (Math.abs(ql.length - kl.length) > 2) return -1;      // 編集距離は長さ差2以内のみ
+  const d = levWithin(ql, kl, 2);
+  if (d <= 2) { const m = Math.max(ql.length, kl.length); return 62 * (1 - d / m); }
+  return -1;
+}
+/* 入力/発話に近い辞書の和名を、近い順に最大limit件返す(候補提示・スナップ両用) */
+function speciesCandidates(query, limit = 8) {
+  const ql = kataLoose(query);
+  if (ql.length < 1) return [];
+  const idx = speciesNorm();
+  const scored = [];
+  for (const o of idx.arr) { const s = simScore(ql, o.kl); if (s > 0) scored.push({ n: o.n, s }); }
+  scored.sort((a, b) => b.s - a.s || a.n.length - b.n.length);
+  const seen = new Set(), res = [];
+  for (const o of scored) { if (!seen.has(o.n)) { seen.add(o.n); res.push(o.n); } if (res.length >= limit) break; }
+  return res;
+}
+/* 発話に最も近い辞書の和名(読みがあれば読みを優先)。無ければnull */
+function nearestSpecies(text, reading) {
+  if (reading) { const c = speciesCandidates(reading, 1); if (c.length) return c[0]; }
+  const c2 = speciesCandidates(text, 1);
+  return c2.length ? c2[0] : null;
+}
+
+/* 「？」を保持したトークン分割。各トークンが直後に？を伴うかを返す */
+function tokenizeQ(text) {
+  const units = [];
+  const re = /([^\s、,，。．・\/／\n\r()（）「」『』:：;；？?]+)([？?]?)/g;
+  let m;
+  while ((m = re.exec(String(text)))) if (m[1]) units.push({ tok: m[1], q: !!m[2] });
+  return units;
+}
+/* 1つの備考から出現生物を抽出。連続する「？」候補(同一個体の別候補)は先頭のみに集約し、
+   ？の付かない別種(例: テンジクダイ科, テンジクダイ科2)はそれぞれ拾う */
+function extractSpeciesList(text) {
+  if (!text) return [];
+  const out = []; let prevQ = false;
+  for (const u of tokenizeQ(text)) {
+    const name = normSpeciesToken(u.tok + (u.q ? '？' : ''));
+    if (!name) continue;
+    const isQ = /[？?]/.test(name);
+    if (isQ && prevQ) continue; // 直前も？(=同じ個体の別候補)なら飛ばす
+    out.push(name); prevQ = isQ;
+  }
+  return [...new Set(out)];
+}
+/* 大まかな出現量。数字(N匹)は確定値、多数/群れ/数匹は「仮」の目安。
+   返り値: { w: 重み, tentative: 仮の推定か, desc: 目安の語(群れ/多数/数匹) } */
+function abundanceWeight(text) {
+  const t = toHankaku(String(text || ''));
+  let exact = 0;
+  const m = t.match(/(\d+)\s*(匹|尾|杯|個体|個|羽|株|本)/);
+  if (m) exact = Math.min(parseInt(m[1], 10) || 0, 999);
+  let vague = 0, desc = '';
+  if (/大群|大発生|大量|無数|多数|群生|うじゃうじゃ|びっしり/.test(t)) { vague = 15; desc = '多数'; }
+  else if (/群れ|群/.test(t)) { vague = 15; desc = '群れ'; }
+  else if (/数匹|数個体|複数|数尾|何匹|いくつか|数本|数十/.test(t)) { vague = 5; desc = '数匹'; }
+  const w = Math.max(1, exact, vague);
+  const tentative = vague > 0 && vague >= exact; // 数値の裏付けが無く曖昧語ベース=仮
+  return { w, tentative, desc: tentative ? desc : '' };
+}
+/* 量の表示ラベル。確定は「×N」、仮は「群れ N(仮)」のように断定しない */
+function abundanceLabel(o) {
+  return o.tentative ? `${o.desc || '多め'} ${o.score}(仮)` : `×${o.score}`;
+}
+/* 出現生物の集計。{name, count, score, tentative, desc} を量の多い順で返す */
+function speciesTally(v) {
+  if (!v) return [];
+  const map = new Map();
+  const bump = (name, aw) => {
+    if (!name) return;
+    const o = map.get(name) || { name, count: 0, score: 0, tentative: false, desc: '' };
+    o.count++; o.score += aw.w;
+    if (aw.tentative) { o.tentative = true; if (!o.desc) o.desc = aw.desc; }
+    map.set(name, o);
+  };
+  try {
+    const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+    for (const e of log) { if (!e.remarks) continue; const aw = abundanceWeight(e.remarks); for (const n of extractSpeciesList(e.remarks)) bump(n, aw); }
+  } catch (e) {}
+  for (const k of ['caught', 'remarks', 'memo', 'title']) if (v[k]) { const aw = abundanceWeight(v[k]); for (const n of extractSpeciesNames(v[k])) bump(n, aw); }
+  // 除外(自動検出の誤り)
+  let excluded = []; try { excluded = v.speciesExcluded ? JSON.parse(v.speciesExcluded) : []; } catch (e) {}
+  for (const n of excluded) map.delete(n);
+  // 手動追加(未検出なら回数1で追加)
+  let manual = []; try { manual = v.speciesManual ? JSON.parse(v.speciesManual) : []; } catch (e) {}
+  for (const m of manual) { const t = String(m || '').trim(); if (t && !map.has(t)) map.set(t, { name: t, count: 1, score: 1, tentative: false, desc: '' }); }
+  const arr = [...map.values()];
+  arr.sort((a, b) => b.score - a.score || b.count - a.count || a.name.localeCompare(b.name));
+  return arr;
+}
+/* 記録から出現生物名の配列(量の多い順) */
+function recordSpeciesNames(v) { return speciesTally(v).map(o => o.name); }
+/* 履歴表示用: 保存済みの速い経路を優先しつつ、無ければ再計算 */
+function recordSpeciesCached(v) {
+  if (v && v.speciesList) { try { const a = JSON.parse(v.speciesList); if (Array.isArray(a)) return a; } catch (e) {} }
+  return recordSpeciesNames(v);
+}
+
+/* ========== タブ ========== */
+function showTab(name) {
+  for (const t of ['entry','history','search','map','settings']) {
+    document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+    document.getElementById('nav-' + t).classList.toggle('active', t === name);
+  }
+  if (name === 'history') renderHistory();
+  if (name === 'settings') renderSettings();
+  if (name === 'entry') renderEntryForm();
+  if (name === 'search') renderSearchTab();
+  if (name === 'map') { renderMapTab(); startLiveTimer(); }
+  else stopLiveTimer();
+  updateQuickObs();
+}
+
+/* ========== 逆引き検索(生物名・海域/場所から記録を引く) ========== */
+let searchMode = 'species';
+let _lookupIdx = null;
+function getLookupIdx() { if (!_lookupIdx) _lookupIdx = buildLookupIndexes(); return _lookupIdx; }
+function buildLookupIndexes() {
+  const sp = new Map(), pl = new Map();
+  for (const r of getRecords()) {
+    const v = r.values;
+    const place = [v.seaArea, v.location].filter(Boolean).join(' ');
+    const tally = speciesTally(v);
+    const names = tally.map(o => o.name);
+    for (const o of tally) {
+      const e = sp.get(o.name) || { name: o.name, recs: [], totalScore: 0 };
+      e.recs.push({ id: r.id, date: v.date || '', title: v.title || '', place, count: o.count, score: o.score, tentative: o.tentative, desc: o.desc });
+      e.totalScore += o.score; sp.set(o.name, e);
+    }
+    for (const [kind, val] of [['海域', v.seaArea], ['場所', v.location]]) {
+      const t = (val || '').trim(); if (!t) continue;
+      const key = kind + '|' + t;
+      const e = pl.get(key) || { value: t, kind, recs: [], species: new Set() };
+      e.recs.push({ id: r.id, date: v.date || '', title: v.title || '', place });
+      names.forEach(n => e.species.add(n)); pl.set(key, e);
+    }
+  }
+  return {
+    species: [...sp.values()].sort((a, b) => b.totalScore - a.totalScore || b.recs.length - a.recs.length || a.name.localeCompare(b.name)),
+    places: [...pl.values()].sort((a, b) => b.recs.length - a.recs.length || a.value.localeCompare(b.value)),
+  };
+}
+function setSearchMode(m) {
+  searchMode = m;
+  const cls = (id, on) => { const b = document.getElementById(id); if (b) b.className = on ? 'btn' : 'btn outline'; };
+  cls('sm-species', m === 'species'); cls('sm-place', m === 'place'); cls('sm-collect', m === 'collect');
+  const q = document.getElementById('lookup-q'); if (q) q.value = '';
+  renderSearchTab();
+}
+function renderSearchTab() {
+  const list = document.getElementById('lookup-list'); if (!list) return;
+  closeLookupDetail();
+  const q = (document.getElementById('lookup-q').value || '').trim().toLowerCase();
+  const idx = getLookupIdx();
+  const note = document.getElementById('lookup-note');
+  if (searchMode === 'collect') {
+    const intake = buildIntakeRecords(getRecords());
+    const m = new Map();
+    for (const r of intake) { const e = m.get(r.species) || { species: r.species, count: 0, recs: 0 }; e.count += r.count; e.recs++; m.set(r.species, e); }
+    let items = [...m.values()].sort((a, b) => b.count - a.count || a.species.localeCompare(b.species));
+    if (q) items = items.filter(e => e.species.toLowerCase().includes(q));
+    note.innerHTML = `「採集」を含むログから抽出した採集生物(統合システムの搬入記録)。個体数は目安なので取込側で確認できます。
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn" style="flex:1;min-width:120px;padding:8px;background:#0d9488" onclick="sendIntakeToInbox()">☁️ 受信箱へ送信</button>
+      <button class="btn outline" style="flex:1;min-width:90px;padding:8px" onclick="exportIntakeJSON(getRecords())">JSON</button>
+      <button class="btn outline" style="flex:1;min-width:90px;padding:8px" onclick="exportIntakeCSV(getRecords())">CSV</button></div>`;
+    list.innerHTML = items.length ? items.map(e => `
+      <div class="card" onclick="openSpeciesLookup('${esc(e.species)}')">
+        <div class="head"><span class="date">${esc(e.species)}</span><span class="badge" style="background:#fee2e2;color:#b91c1c">計${e.count}個体</span></div>
+        <div class="meta">🪣 ${e.recs}件の採集記録</div>
+      </div>`).join('') : '<div class="empty">「採集」を含むログがありません。<br>観察ログの備考に「採集」と入れると、その生物が搬入候補になります。</div>';
+    return;
+  }
+  if (searchMode === 'species') {
+    let items = idx.species;
+    if (q) items = items.filter(e => e.name.toLowerCase().includes(q));
+    note.textContent = `${idx.species.length}種の記録。タップで「いつ・どこで・どれだけ」を表示します。`;
+    list.innerHTML = items.length ? items.map(e => {
+      const days = new Set(e.recs.map(r => r.date).filter(Boolean)).size;
+      const places = [...new Set(e.recs.map(r => r.place).filter(Boolean))];
+      const col = abundanceColor(e.totalScore);
+      return `<div class="card" onclick="openSpeciesLookup('${esc(e.name)}')">
+        <div class="head"><span class="date">${esc(e.name)}</span>
+          <span><span class="badge" style="background:#dcfce7;color:#166534">${e.recs.length}件</span> <span class="badge" style="background:#fee2e2;color:${col}">量${e.totalScore}</span></span></div>
+        <div class="meta">${days}日 / ${esc(places.slice(0, 3).join('、')) || '場所未記入'}${places.length > 3 ? ' ほか' : ''}</div>
+      </div>`;
+    }).join('') : '<div class="empty">該当する生物がありません。</div>';
+  } else {
+    let items = idx.places;
+    if (q) items = items.filter(e => e.value.toLowerCase().includes(q));
+    note.textContent = `海域・場所ごとの記録。タップでその場所の記録と出現生物を表示します。`;
+    list.innerHTML = items.length ? items.map(e => `
+      <div class="card" onclick="openPlaceLookup('${esc(e.kind)}','${esc(e.value)}')">
+        <div class="head"><span class="date">${esc(e.value)}</span>
+          <span><span class="badge">${esc(e.kind)}</span> <span class="badge" style="background:#dcfce7;color:#166534">${e.recs.length}件</span></span></div>
+        <div class="meta">出現生物 ${e.species.size}種</div>
+      </div>`).join('') : '<div class="empty">該当する海域・場所がありません。</div>';
+  }
+}
+function closeLookupDetail() {
+  const d = document.getElementById('lookup-detail'); if (d) { d.classList.add('hidden'); d.innerHTML = ''; }
+  const l = document.getElementById('lookup-list'); if (l) l.classList.remove('hidden');
+}
+function showLookupDetail(html) {
+  const d = document.getElementById('lookup-detail');
+  d.innerHTML = `<button class="btn gray" onclick="closeLookupDetail()" style="margin-bottom:8px">← 一覧へ戻る</button>` + html;
+  d.classList.remove('hidden');
+  document.getElementById('lookup-list').classList.add('hidden');
+}
+function openSpeciesLookup(name) {
+  const e = getLookupIdx().species.find(x => x.name === name); if (!e) return;
+  const recs = e.recs.slice().sort((a, b) => b.date.localeCompare(a.date));
+  const days = [...new Set(recs.map(r => r.date).filter(Boolean))].sort();
+  const places = [...new Set(recs.map(r => r.place).filter(Boolean))];
+  let html = `<h3 style="margin:4px 0">🐟 ${esc(name)}</h3>`;
+  html += `<p class="note">${recs.length}件の記録 / ${days.length}日 / ${places.length}か所 / 合計量 ${e.totalScore}${days.length ? ` / ${esc(days[0])}〜${esc(days[days.length - 1])}` : ''}</p>`;
+  html += recs.map(r => {
+    const lab = r.tentative ? `${r.desc || '多め'} ${r.score}(仮)` : `×${r.score}`;
+    return `<div class="card" onclick="openDetail('${r.id}')">
+      <div class="head"><span class="date">${esc(r.date || '日付なし')}</span><span class="badge" style="background:#fee2e2;color:#b91c1c">${esc(lab)}</span></div>
+      <div class="place">${esc(r.place || '場所未記入')}</div>
+      ${r.title ? `<div class="meta">${esc(r.title)}</div>` : ''}
+    </div>`;
+  }).join('');
+  showLookupDetail(html);
+}
+function openPlaceLookup(kind, value) {
+  const spMap = new Map();
+  const recs = [];
+  for (const r of getRecords()) {
+    const v = r.values;
+    const match = kind === '海域' ? (v.seaArea || '').trim() === value : (v.location || '').trim() === value;
+    if (!match) continue;
+    recs.push({ id: r.id, date: v.date || '', title: v.title || '', place: [v.seaArea, v.location].filter(Boolean).join(' ') });
+    for (const o of speciesTally(v)) spMap.set(o.name, (spMap.get(o.name) || 0) + o.score);
+  }
+  recs.sort((a, b) => b.date.localeCompare(a.date));
+  const sp = [...spMap.entries()].sort((a, b) => b[1] - a[1]);
+  let html = `<h3 style="margin:4px 0">📍 ${esc(value)} <span class="badge">${esc(kind)}</span></h3>`;
+  html += `<p class="note">${recs.length}件の記録 / 出現生物 ${sp.length}種(量の多い順)</p>`;
+  if (sp.length) html += `<div style="margin-bottom:10px;display:flex;flex-wrap:wrap;gap:4px">` +
+    sp.slice(0, 60).map(([n, s]) => `<span class="sp-chip" style="cursor:pointer" onclick="openSpeciesLookup('${esc(n)}')">${esc(n)} <b>${s}</b></span>`).join('') + `</div>`;
+  html += `<h3 style="margin:8px 0 4px;font-size:15px">記録一覧</h3>`;
+  html += recs.map(r => `<div class="card" onclick="openDetail('${r.id}')"><div class="head"><span class="date">${esc(r.date || '日付なし')}</span></div>${r.title ? `<div class="meta">${esc(r.title)}</div>` : ''}<div class="place">${esc(r.place || '')}</div></div>`).join('');
+  showLookupDetail(html);
+}
+
+/* ========== 採集生物 → 搬入記録(水族館データ統合システム連携) ========== */
+/* 観察ログ等の備考に「採集(採取/捕獲)」があるものから、採集した生物と個体数を抽出 */
+const COLLECT_KW = /採集|採取|捕獲|持ち帰|持ちかえ|活かして/;
+function collectedFromRecord(v) {
+  if (!v) return [];
+  const out = [];
+  const push = (sp, cnt, tent, note) => {
+    const name = String(sp || '').replace(/[？?]/g, '').trim(); if (!name) return;
+    const e = out.find(x => x.species === name);
+    if (e) { e.count += cnt; if (tent) e.tentative = true; }
+    else out.push({ species: name, count: cnt, tentative: tent, note: note || '' });
+  };
+  const scan = text => {
+    if (!text || !COLLECT_KW.test(text)) return;
+    const aw = abundanceWeight(text);
+    for (const sp of extractSpeciesList(text)) push(sp, aw.w, aw.tentative, text);
+  };
+  try { const log = v.obsLog ? JSON.parse(v.obsLog) : []; for (const e of log) scan(e.remarks); } catch (e) {}
+  for (const k of ['caught', 'memo', 'remarks']) if (v[k]) scan(v[k]);
+  let ex = []; try { ex = v.speciesExcluded ? JSON.parse(v.speciesExcluded) : []; } catch (e) {}
+  const exs = new Set(ex);
+  return out.filter(o => !exs.has(o.species) && !exs.has(o.species + '？'));
+}
+/* 連携仕様(intake_inbox)スキーマの搬入記録に変換 */
+function buildIntakeRecords(records) {
+  const out = [];
+  for (const r of records) {
+    const v = r.values;
+    const src = [v.seaArea, v.location].filter(Boolean).join(' ');
+    for (const c of collectedFromRecord(v)) {
+      out.push({
+        date: v.date || '', species: c.species, count: c.count, origin: '採集', source: src,
+        note: (c.tentative ? '数量は目安。' : '') + (c.note || '').slice(0, 140), by: v.crew || '', status: 'new',
+      });
+    }
+  }
+  return out;
+}
+/* 搬入記録の出力: JSON(統合システムの受信箱スキーマ) */
+function exportIntakeJSON(records) {
+  const recs = buildIntakeRecords(records).map(r => ({ id: uuid(), ...r }));
+  if (!recs.length) { toast('「採集」を含む記録がありません'); return; }
+  downloadBlob(new Blob([JSON.stringify(recs, null, 2)], { type: 'application/json' }), `搬入記録_intake_${todayStr()}_${recs.length}件.json`);
+  toast(`${recs.length}件の搬入記録(JSON)を出力しました`);
+}
+/* 搬入記録の出力: CSV(Excel/CSV取込用。UTF-8 BOM付き) */
+function exportIntakeCSV(records) {
+  const recs = buildIntakeRecords(records);
+  if (!recs.length) { toast('「採集」を含む記録がありません'); return; }
+  const head = ['日付', '生物名', '個体数', '由来', '入手先・採集地', '備考', '記録者', 'status'];
+  const rows = recs.map(r => [r.date, r.species, r.count, r.origin, r.source, r.note, r.by, r.status]);
+  const csv = [head, ...rows].map(row => row.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  downloadBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `搬入記録_${todayStr()}_${recs.length}件.csv`);
+  toast(`${recs.length}件の搬入記録(CSV)を出力しました`);
+}
+
+/* ========== クラウド受信箱連携(Firebase / AquaNYK 統合サービス) ========== */
+let FB = null, FS = null, FL_USER = null, FL_FACILITY = null, FL_FACILITY_NAME = null;
+function fbConfigured() { const c = window.FIREBASE_CONFIG; return !!(c && c.apiKey && !/PASTE|貼り付け/.test(c.apiKey)); }
+function fbAvailable() { return typeof firebase !== 'undefined' && fbConfigured(); }
+function fbStatus() { return { available: fbAvailable(), user: FL_USER, facility: FL_FACILITY, facilityName: FL_FACILITY_NAME, ready: !!(FS && FL_USER && FL_FACILITY) }; }
+function initFirebase() {
+  if (!fbAvailable()) { renderFbCard(); return; }
+  try { if (!firebase.apps.length) firebase.initializeApp(window.FIREBASE_CONFIG); } catch (e) {}
+  FB = firebase.auth(); FS = firebase.firestore();
+  FB.onAuthStateChanged(async u => {
+    if (!u) { FL_USER = null; FL_FACILITY = null; FL_FACILITY_NAME = null; renderFbCard(); return; }
+    FL_USER = u;
+    try {
+      const us = await FS.collection('users').doc(u.uid).get();
+      if (!us.exists) { FL_FACILITY = null; FL_FACILITY_NAME = null; alert('この職員アカウントに園館が割り当てられていません。統合サービス側で設定してください。'); }
+      else {
+        FL_FACILITY = us.data().facilityId;
+        try { const f = await FS.collection('facilities').doc(FL_FACILITY).get(); FL_FACILITY_NAME = (f.exists && f.data().name) || FL_FACILITY; } catch (_) { FL_FACILITY_NAME = FL_FACILITY; }
+      }
+    } catch (e) { FL_FACILITY = null; }
+    renderFbCard();
+  });
+}
+function fbLogin() {
+  const em = (document.getElementById('fb-email') || {}).value, pw = (document.getElementById('fb-pass') || {}).value;
+  if (!em || !em.trim() || !pw) { alert('メールとパスワードを入力してください'); return; }
+  if (!FB) { alert('オンライン時に再度お試しください(連携ライブラリ未読込)'); return; }
+  const err = document.getElementById('fb-err'); if (err) err.textContent = '';
+  FB.signInWithEmailAndPassword(em.trim(), pw).catch(e => { if (err) err.textContent = 'ログインできません: ' + (e && e.code || e); });
+}
+function fbLogout() { if (FB) FB.signOut(); }
+function renderFbCard() {
+  const c = document.getElementById('fb-card'); if (!c) return;
+  const st = fbStatus();
+  if (!st.available) {
+    c.innerHTML = `<p class="note">クラウド連携はオンライン時に利用できます(接続ライブラリを読み込めませんでした)。採集記録は「逆引き→🪣採集」からJSON/CSVでも書き出せます。</p>`;
+    return;
+  }
+  if (!st.user) {
+    c.innerHTML = `<div class="field"><label>メールアドレス</label><input type="email" id="fb-email" autocapitalize="none" placeholder="staff@example.com"></div>
+      <div class="field"><label>パスワード</label><input type="password" id="fb-pass"></div>
+      <button class="btn" onclick="fbLogin()">ログイン</button>
+      <p class="note" id="fb-err" style="color:#dc2626"></p>
+      <p class="note">統合サービス(AquaNYK)と<b>同じ職員アカウント</b>でログインしてください。採集記録を共有の受信箱へ送れます。</p>`;
+    return;
+  }
+  if (!st.facility) {
+    c.innerHTML = `<p class="note">ログイン中: ${esc(st.user.email || '')}<br>この職員アカウントに園館が未割当です。統合サービス側で設定してください。</p>
+      <button class="btn gray" onclick="fbLogout()">ログアウト</button>`;
+    return;
+  }
+  const n = buildIntakeRecords(getRecords()).length;
+  c.innerHTML = `<p class="note">✅ ログイン中: ${esc(st.user.email || '')}<br>園館: <b>${esc(st.facilityName || st.facility)}</b></p>
+    <button class="btn big" style="background:#0d9488" onclick="sendIntakeToInbox()">🪣 採集記録を受信箱へ送信${n ? `(${n}件)` : ''}</button>
+    <button class="btn gray" onclick="fbLogout()" style="margin-top:6px">ログアウト</button>
+    <p class="note">送信後、統合サービスの「📥 フィールド取込」で担当者が収容水槽を割り当てて確定すると、員数台帳の搬入イベントになります。取込済みは二重登録されません(同じ採集は上書き)。</p>`;
+}
+/* 文字列の簡易ハッシュ(受信箱ドキュメントIDを一意・冪等にするため) */
+function hash32(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); }
+async function sendIntakeToInbox() {
+  const st = fbStatus();
+  if (!st.ready) { alert('クラウド未接続です。設定→水族館システム連携でログインしてください。'); return; }
+  const items = [];
+  for (const r of getRecords()) {
+    const v = r.values, src = [v.seaArea, v.location].filter(Boolean).join(' ');
+    for (const c of collectedFromRecord(v)) {
+      items.push({ rid: r.id, rec: { date: v.date || '', species: c.species, count: c.count, origin: '採集', source: src, note: (c.tentative ? '数量は目安。' : '') + (c.note || '').slice(0, 140), by: v.crew || '', status: 'new' } });
+    }
+  }
+  if (!items.length) { toast('「採集」を含む記録がありません'); return; }
+  if (!confirm(`採集記録 ${items.length}件を共有の受信箱へ送信します。よろしいですか?`)) return;
+  toast('受信箱へ送信中…');
+  const col = FS.collection('facilities').doc(FL_FACILITY).collection('intake_inbox');
+  let sent = 0, skipped = 0, err = 0;
+  for (const it of items) {
+    const id = 'fl-' + it.rid + '-' + hash32(it.rec.species);
+    try {
+      const snap = await col.doc(id).get();
+      if (snap.exists && snap.data().status === 'imported') { skipped++; continue; } // 取込済みは触らない
+      await col.doc(id).set({ id, ...it.rec, sentAt: new Date().toISOString(), sentFrom: 'FieldLog' });
+      sent++;
+    } catch (e) { err++; }
+  }
+  alert(`受信箱へ送信しました。\n新規/更新: ${sent}件` + (skipped ? `\n取込済みでスキップ: ${skipped}件` : '') + (err ? `\n失敗: ${err}件(オンライン状況をご確認ください)` : ''));
+  renderFbCard();
+}
+
+/* ========== 記録フォーム ========== */
+function renderEntryForm() {
+  // GPS記録中の当事者フォームなら、進行中のログを復元して表示
+  if (gpsSession && currentOwner() === gpsSession.ownerId) {
+    entryValues[gpsSession.key] = JSON.stringify(gpsSession.points);
+  }
+  const fields = getFields();
+  // 編集中は独立画面(モーダル)へ、新規は記録するタブへ描画
+  const wrap = document.getElementById(editingId ? 'edit-form-body' : 'entry-form');
+  const other = document.getElementById(editingId ? 'entry-form' : 'edit-form-body');
+  if (other) other.innerHTML = ''; // 非表示側を空にしてID重複を防ぐ
+  if (!editingId) {
+    document.getElementById('entry-title').textContent = '新しい記録';
+    document.getElementById('cancel-edit').classList.add('hidden');
+  }
+  wrap.innerHTML = '';
+
+  // 折りたたみ対象は「日付〜乗船者」のみ。タイトルとGPSログ(開始/停止)は常に表示。
+  const obsIdx = fields.findIndex(f => f.key === 'obsLog');
+  const titleIdx = fields.findIndex(f => f.key === 'title');
+  const gpsLogIdx = fields.findIndex(f => f.key === 'gpsLog');
+  const collapseEnd = gpsLogIdx >= 0 ? gpsLogIdx : (obsIdx >= 0 ? obsIdx : fields.length);
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'section-toggle';
+  const headerBox = document.createElement('div');
+  const applyCollapse = () => {
+    headerBox.style.display = headerCollapsed ? 'none' : '';
+    toggle.textContent = (headerCollapsed ? '▶ 基本情報を表示(日付〜乗船者)' : '▼ 基本情報(日付〜乗船者)');
+  };
+  toggle.onclick = () => {
+    headerCollapsed = !headerCollapsed;
+    localStorage.setItem('fieldlog.hdrCollapsed', headerCollapsed ? '1' : '0');
+    applyCollapse();
+  };
+  let headerInserted = false; // toggle+headerBoxはタイトルの直後・最初の折りたたみ項目の前に挿入
+
+  fields.forEach((f, fi) => {
+    const v = entryValues[f.key] ?? '';
+    const div = document.createElement('div');
+    div.className = 'field';
+    const unit = f.unit ? `(${f.unit})` : '';
+    let inner = `<label>${esc(f.label)}${unit}${f.required ? ' <span class="req">*</span>' : ''}</label>`;
+
+    switch (f.type) {
+      case 'select': {
+        inner += `<div class="chips">` + (f.options||[]).map(o =>
+          `<button type="button" class="chip ${v===o?'on':''}" onclick="setVal('${f.key}', entryValues['${f.key}']==='${esc(o)}' ? '' : '${esc(o)}')">${esc(o)}</button>`
+        ).join('') + `</div>`;
+        break;
+      }
+      case 'date':
+        inner += `<div class="row"><input type="date" value="${esc(v)}" oninput="entryValues['${f.key}']=this.value">
+          <button type="button" class="btn" onclick="setVal('${f.key}', todayStr())">今日</button></div>`;
+        break;
+      case 'time':
+        inner += `<div class="row"><input type="time" value="${esc(v)}" oninput="entryValues['${f.key}']=this.value">
+          <button type="button" class="btn" onclick="setVal('${f.key}', nowStr())">現在</button></div>`;
+        break;
+      case 'gps':
+        inner += `<div class="row"><input type="text" placeholder="緯度,経度" value="${esc(v)}" oninput="entryValues['${f.key}']=this.value">
+          <button type="button" class="btn" onclick="getGps('${f.key}', this)">📍 現在地</button></div>`;
+        break;
+      case 'photos': {
+        const uris = v ? JSON.parse(v) : [];
+        inner += `<input type="file" accept="image/*" multiple class="hidden" id="photo-${f.key}" onchange="addPhoto('${f.key}', this)">
+          <button type="button" class="btn" onclick="document.getElementById('photo-${f.key}').click()">📷 写真を追加(複数可)</button>
+          <div class="thumbs">` + uris.map((u,i) =>
+            `<img src="${u}" title="タップで削除" onclick="removePhoto('${f.key}', ${i})">`).join('') + `</div>`;
+        break;
+      }
+      case 'gpslog': {
+        const arr = v ? JSON.parse(v) : [];
+        const real = gpsPoints(arr);
+        const nSeg = gpsSegments(arr).length;
+        const last = real[real.length - 1];
+        const active = gpsWatchId != null;
+        const segNote = nSeg > 1 ? ` / ${nSeg}区間` : '';
+        inner += `<div class="row">
+          <button type="button" class="btn" style="background:${active ? '#dc2626' : '#059669'}" onclick="toggleGpsLog('${f.key}')">${active ? '■ GPSログ停止' : (real.length ? '▶ GPSログ再開' : '▶ GPSログ開始')}</button>
+          <span class="note" id="gpslog-count" style="align-self:center;flex:1">${real.length ? real.length + '地点記録済み' + segNote : '未記録'}</span>
+        </div>`;
+        if (last) inner += `<p class="note">最新: ${esc(last.t)} (${last.lat}, ${last.lng})</p>`;
+        inner += `<p class="note">開始すると数秒おきに現在地を自動記録し、航跡として地図に表示されます。中断して再度開始すると別区間になり、その間は線でつなぎません(設置→回収など)。</p>`;
+        break;
+      }
+      case 'obslog': {
+        const log = v ? JSON.parse(v) : [];
+        const lastObs = log[log.length - 1];
+        inner += log.map((e, i) => `
+          <div class="obs-row">
+            <span class="obs-no">${i + 1}</span>
+            <input type="time" step="1" value="${esc(e.time)}" oninput="updObs('${f.key}',${i},'time',this.value)">
+            <input type="number" step="any" class="obs-num" placeholder="水深m" value="${esc(e.depth)}" oninput="updObs('${f.key}',${i},'depth',this.value)">
+            <input type="number" step="any" class="obs-num" placeholder="水温℃" value="${esc(e.temp)}" oninput="updObs('${f.key}',${i},'temp',this.value)">
+            <input type="text" class="obs-rem" placeholder="備考" value="${esc(e.remarks)}" list="species-suggest" oninput="updObs('${f.key}',${i},'remarks',this.value);updateSpeciesSuggest(this.value)">
+            <button type="button" class="obs-del" onclick="removeObs('${f.key}',${i})">✕</button>
+          </div>`).join('');
+        inner += `
+          <div class="obs-add" id="obs-add-anchor">
+            <button type="button" class="btn big" id="mic-btn-obs-combo" data-mic-label="🎤 音声でまとめて入力" data-mic-bg="#0d9488" style="background:#0d9488;margin-bottom:6px" onclick="toggleSpeech('obs-combo','obs')">🎤 音声でまとめて入力</button>
+            <p class="note" style="margin:0 0 8px">例:「20メートル 18度 生物名コトクラゲ 備考群れでいた」→ 水深20 / 水温18 / 備考「コトクラゲ 群れでいた」。「メートル」までが水深、「度」までが水温、「生物名」の後が種名(辞書へ自動補正)、「備考」の後が生物名以外です。手で直したい時は欄をタップすると録音は止まります。</p>
+            <div class="row row-even" style="margin-bottom:8px">
+              <input type="number" step="any" inputmode="decimal" id="obs-new-depth" placeholder="水深(m)"
+                onfocus="stopObsSpeechForEdit()" onchange="if(this.value.trim())document.getElementById('obs-new-temp').focus()">
+              <input type="number" step="any" inputmode="decimal" id="obs-new-temp" placeholder="水温(℃)"
+                onfocus="stopObsSpeechForEdit()" onchange="if(this.value.trim())document.getElementById('obs-new-remarks').focus()">
+            </div>
+            <div class="row" style="margin-bottom:4px">
+              <input type="text" id="obs-new-remarks" placeholder="備考(生物名、見えた景色など)" onfocus="stopObsSpeechForEdit()" oninput="renderObsCand(this.value)">
+            </div>
+            <div id="obs-cand" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px"></div>
+            <label class="note" style="display:block;margin-bottom:8px">
+              <input type="checkbox" id="kata-mode" ${kataMode ? 'checked' : ''} onchange="kataMode=this.checked"> 備考をカタカナに変換(生物名向け・ひらがなのみ変換)
+            </label>
+            <button type="button" class="btn big" style="background:#0891b2" onclick="addObs('${f.key}')">⏱ 今の時刻で記録に追加</button>
+            <p class="note">押した瞬間の時刻(秒まで)が自動で付きます。あとから映像と突き合わせる時の指標になります。</p>
+          </div>`;
+        break;
+      }
+      case 'multiline':
+        inner += `<textarea oninput="entryValues['${f.key}']=this.value;scheduleSpeciesRefresh()">${esc(v)}</textarea>`;
+        break;
+      case 'number':
+        inner += `<input type="number" step="any" value="${esc(v)}" oninput="entryValues['${f.key}']=this.value">`;
+        break;
+      default:
+        inner += `<input type="text" value="${esc(v)}" placeholder="${esc(f.placeholder || '')}" oninput="entryValues['${f.key}']=this.value">`;
+    }
+    div.innerHTML = inner;
+    // 日付〜乗船者(タイトルの後〜GPSログの前)だけを折りたたみ枠へ。タイトル・GPS・観察ログ以降は常時表示
+    const collapsible = titleIdx >= 0 && fi > titleIdx && fi < collapseEnd;
+    if (collapsible && !headerInserted) { wrap.appendChild(toggle); wrap.appendChild(headerBox); headerInserted = true; }
+    (collapsible ? headerBox : wrap).appendChild(div);
+  });
+
+  // 出現生物まとめ(記録の最後・自動生成 + 手動追加)
+  const specBox = document.createElement('div');
+  specBox.className = 'field';
+  specBox.id = 'species-summary';
+  wrap.appendChild(specBox);
+  refreshSpeciesSection();
+
+  applyCollapse();
+  updateQuickObs();
+}
+
+/* 入力中は連打で走らせず、少し待ってから再抽出(件数が増えても軽い) */
+let _spRefreshTimer = null;
+function scheduleSpeciesRefresh() { clearTimeout(_spRefreshTimer); _spRefreshTimer = setTimeout(refreshSpeciesSection, 250); }
+
+/* 出現量に応じた色(少=緑→多=赤) */
+function abundanceColor(score) {
+  return score >= 15 ? '#dc2626' : score >= 8 ? '#ea580c' : score >= 4 ? '#d97706' : score >= 2 ? '#65a30d' : '#16a34a';
+}
+/* 出現生物まとめセクションを描画/更新(#species-summary の中身だけを差し替え) */
+function refreshSpeciesSection() {
+  const box = document.getElementById('species-summary');
+  if (!box) return;
+  const tally = speciesTally(entryValues);          // 量の多い順
+  const total = tally.length;
+  const maxScore = tally.length ? tally[0].score : 1;
+
+  let html = `<label>🐟 出現生物まとめ ${total ? `<span class="badge" style="background:#dcfce7;color:#166534">${total}種</span>` : ''}</label>`;
+  html += `<p class="note" style="margin:2px 0 6px">備考などから自動抽出し、量の多い順に表示(バーが長く赤いほど多い=回数/多数・群れ・数を考慮)。誤りは ✕ で消せます。日報の最後にも一覧を載せます。</p>`;
+  if (total) {
+    html += `<div style="margin-bottom:8px">`;
+    for (const o of tally) {
+      const pct = Math.max(10, Math.round(o.score / maxScore * 100));
+      const col = abundanceColor(o.score);
+      html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
+        <div style="flex:1;min-width:0;position:relative;background:#f1f5f9;border-radius:6px;height:22px;overflow:hidden">
+          <div style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:${col};opacity:.28"></div>
+          <div style="position:absolute;left:8px;top:0;bottom:0;display:flex;align-items:center;font-size:13px;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;right:8px">${esc(o.name)}</div>
+        </div>
+        <span style="flex:0 0 auto;font-size:11px;color:${col};font-weight:bold;min-width:56px;text-align:right">${esc(abundanceLabel(o))}</span>
+        <button type="button" class="btn gray" style="flex:0 0 auto;padding:2px 8px;font-size:12px" onclick="removeSpeciesChip('${esc(o.name)}')">✕</button>
+      </div>`;
+    }
+    html += `</div>`;
+  } else {
+    html += `<p class="note" style="margin-bottom:6px">まだ検出されていません。</p>`;
+  }
+  html += `<div class="row">
+    <input type="text" id="species-add-input" placeholder="生物名を追加(例: とくらげ→コトクラゲ)"
+      oninput="renderAddCand(this.value)"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();addManualSpecies();}">
+    <button type="button" class="btn" onclick="addManualSpecies()">＋追加</button>
+    <button type="button" class="btn mic-sm" id="mic-btn-species-add-input" data-mic-label="🎤" onclick="toggleSpeech('species-add-input','text')" title="音声で追加">🎤</button>
+  </div>`;
+  html += `<div id="add-cand" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px"></div>`;
+  box.innerHTML = html;
+}
+
+/* 生物名の候補チップ(読みで曖昧一致)。「とくらげ」「琴クラゲ」等からコトクラゲを提示 */
+function renderCandBox(boxId, query, pickFn) {
+  const b = document.getElementById(boxId);
+  if (!b) return;
+  const q = String(query || '').trim();
+  let cands = q ? speciesCandidates(q, 6) : [];
+  if (cands.length && cands[0] === q) cands = cands.slice(1); // 既に正しければ先頭は省く
+  b.innerHTML = cands.length
+    ? `<span class="note" style="align-self:center">候補:</span>` + cands.map(n => `<span class="chip" style="cursor:pointer" onclick="${pickFn}('${esc(n)}')">${esc(n)}</span>`).join('')
+    : '';
+}
+let _candTimer = null;
+function renderObsCand(query) { clearTimeout(_candTimer); _candTimer = setTimeout(() => renderCandBox('obs-cand', query, 'pickObsCand'), 180); }
+function pickObsCand(n) {
+  const el = document.getElementById('obs-new-remarks');
+  const val = [obsSpeechBase, n].filter(Boolean).join(' ');
+  if (el) el.value = val + ' ';
+  renderCandBox('obs-cand', '', 'pickObsCand');
+  if (speechActive && speechMode === 'obs') {
+    // 録音は継続。確定した生物名を保持し、以降の発話は備考として追記する
+    restartObsSpeech();
+  } else if (el) {
+    el.focus(); const L = el.value.length; try { el.setSelectionRange(L, L); } catch (e) {} // 末尾にカーソル→そのまま備考を続けて入力
+  }
+}
+let _candTimer2 = null;
+function renderAddCand(query) { clearTimeout(_candTimer2); _candTimer2 = setTimeout(() => renderCandBox('add-cand', query, 'pickAddCand'), 180); }
+function pickAddCand(n) { const el = document.getElementById('species-add-input'); if (el) el.value = n; renderCandBox('add-cand', '', 'pickAddCand'); }
+
+/* 手動追加の候補を入力語で絞り込み(2.4万件でも軽い。部分一致・最大30件) */
+function updateSpeciesSuggest(q) {
+  const dl = document.getElementById('species-suggest');
+  if (!dl) return;
+  q = (q || '').trim();
+  const dict = speciesDictAll();
+  const list = [];
+  if (!q) { for (let i = 0; i < dict.length && i < 30; i++) list.push(dict[i]); }
+  else { for (const n of dict) { if (n.includes(q)) { list.push(n); if (list.length >= 30) break; } } }
+  dl.innerHTML = list.map(n => `<option value="${esc(n)}">`).join('');
+}
+
+function addManualSpecies() {
+  const input = document.getElementById('species-add-input');
+  if (!input) return;
+  const name = input.value.trim();
+  if (!name) return;
+  let manual = [];
+  try { manual = entryValues.speciesManual ? JSON.parse(entryValues.speciesManual) : []; } catch (e) {}
+  if (!manual.includes(name)) manual.push(name);
+  entryValues.speciesManual = JSON.stringify(manual);
+  learnSpecies([name]); // 使ったら辞書に学習
+  input.value = '';
+  refreshSpeciesSection();
+}
+function removeManualSpecies(name) {
+  let manual = [];
+  try { manual = entryValues.speciesManual ? JSON.parse(entryValues.speciesManual) : []; } catch (e) {}
+  manual = manual.filter(m => m !== name);
+  entryValues.speciesManual = JSON.stringify(manual);
+  refreshSpeciesSection();
+}
+/* 自動抽出の誤りを除外(この記録限定。備考の文字は消さず、まとめ・日報・検索から外す) */
+function removeAutoSpecies(name) {
+  let ex = [];
+  try { ex = entryValues.speciesExcluded ? JSON.parse(entryValues.speciesExcluded) : []; } catch (e) {}
+  if (!ex.includes(name)) ex.push(name);
+  entryValues.speciesExcluded = JSON.stringify(ex);
+  refreshSpeciesSection();
+}
+/* まとめの1種を消す(自動/手動どちらでも確実に外す) */
+function removeSpeciesChip(name) {
+  let manual = [];
+  try { manual = entryValues.speciesManual ? JSON.parse(entryValues.speciesManual) : []; } catch (e) {}
+  if (manual.includes(name)) { entryValues.speciesManual = JSON.stringify(manual.filter(m => m !== name)); }
+  let ex = [];
+  try { ex = entryValues.speciesExcluded ? JSON.parse(entryValues.speciesExcluded) : []; } catch (e) {}
+  if (!ex.includes(name)) ex.push(name);
+  entryValues.speciesExcluded = JSON.stringify(ex);
+  refreshSpeciesSection();
+}
+
+function setVal(key, val) { entryValues[key] = val; renderEntryForm(); }
+
+/* ===== 観察ログ(時系列) ===== */
+const nowSec = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const timeToSec = t => {
+  if (!t) return null;
+  const p = String(t).split(':').map(Number);
+  if (p.some(isNaN)) return null;
+  return p[0] * 3600 + (p[1] || 0) * 60 + (p[2] || 0);
+};
+
+/* ===== GPSログ(航跡) ===== */
+let gpsWatchId = null;
+
+/* GPS記録セッション。どの記録のログかを保持し、入力フォームの切替や
+   別記録の編集・保存で止まらないよう entryValues から切り離す。
+   { ownerId, key, points } — ownerId は編集中の記録ID(新規は '__new__') */
+let gpsSession = null;
+const currentOwner = () => editingId || '__new__';
+
+/* セッションの現在地点を、いま表示中のフォームが所有者なら反映 */
+function syncGpsSessionToForm() {
+  if (!gpsSession || currentOwner() !== gpsSession.ownerId) return;
+  const pts = gpsSession.points;
+  entryValues[gpsSession.key] = JSON.stringify(pts);
+  const real0 = gpsPoints(pts)[0];
+  if (!entryValues.gpsStart && real0) entryValues.gpsStart = `${real0.lat},${real0.lng}`;
+  const el = document.getElementById('gpslog-count');
+  if (el) el.textContent = `${gpsPoints(pts).length}地点記録済み(記録中)`;
+}
+
+function toggleGpsLog(key) {
+  if (gpsWatchId != null) { stopGpsLog(true); renderEntryForm(); toast('GPSログを停止しました'); return; }
+  if (!navigator.geolocation) { alert('この環境では位置情報を取得できません'); return; }
+  const startPts = entryValues[key] ? JSON.parse(entryValues[key]) : [];
+  // 再開時(既に点がある)は切れ目マーカーを入れ、前セッションと実線でつながないようにする
+  if (gpsPoints(startPts).length && !(startPts.length && startPts[startPts.length - 1].b)) startPts.push({ b: true });
+  gpsSession = { ownerId: currentOwner(), key, points: startPts };
+  gpsWatchId = navigator.geolocation.watchPosition(
+    pos => {
+      if (!gpsSession) return;
+      const pts = gpsSession.points;
+      const d = pos.timestamp ? new Date(pos.timestamp) : new Date();
+      const t = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      const last = pts[pts.length - 1];
+      if (last && !last.b && timeToSec(t) - timeToSec(last.t) < 5) return; // 5秒間隔に間引き(切れ目直後は必ず記録)
+      pts.push({ t, lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6) });
+      syncGpsSessionToForm(); // 所有者フォーム表示中のみ反映(別記録の編集中は触らない)
+      updateGpsBadge();
+      saveDraft(); // GPS地点ごとに即保存(消失防止)
+    },
+    err => {
+      alert('GPSログを開始できません: ' + err.message);
+      stopGpsLog(false);
+      renderEntryForm();
+    },
+    { enableHighAccuracy: true, maximumAge: 0 }
+  );
+  renderEntryForm();
+  updateGpsBadge();
+  toast('GPSログを開始しました');
+}
+
+function stopGpsLog(setEnd) {
+  if (gpsWatchId == null) { gpsSession = null; updateGpsBadge(); return; }
+  navigator.geolocation.clearWatch(gpsWatchId);
+  gpsWatchId = null;
+  const sess = gpsSession;
+  if (sess && currentOwner() === sess.ownerId) {
+    // 所有者フォームに最終結果を書き戻す
+    entryValues[sess.key] = JSON.stringify(sess.points);
+    if (setEnd) {
+      // 終了GPSは最後の実点(再記録なら回収終了地点)で更新
+      const real = gpsPoints(sess.points);
+      const last = real[real.length - 1];
+      if (last) entryValues.gpsEnd = `${last.lat},${last.lng}`;
+    }
+  }
+  gpsSession = null;
+  updateGpsBadge();
+}
+
+/* GPSログの区間分割。再記録などで記録を中断・再開すると切れ目マーカー{b:true}が入り、
+   その前後は実線でつながない。gpsSegments=連続区間の配列、gpsPoints=実点のみ(マーカー除く) */
+function gpsPoints(arr) { return (arr || []).filter(p => p && !p.b && isFinite(p.lat) && isFinite(p.lng)); }
+function gpsSegments(arr) {
+  const segs = []; let cur = [];
+  for (const p of (arr || [])) {
+    if (p && p.b) { if (cur.length) { segs.push(cur); cur = []; } continue; }
+    if (p && isFinite(p.lat) && isFinite(p.lng)) cur.push(p);
+  }
+  if (cur.length) segs.push(cur);
+  return segs;
+}
+
+/* GPSログ稼働バッジ(記録中は画面上部に常時表示。観察ログが増えても一目で分かる) */
+function updateGpsBadge() {
+  const el = document.getElementById('gps-badge');
+  if (!el) return;
+  if (gpsWatchId != null && gpsSession) {
+    const n = gpsPoints(gpsSession.points).length;
+    const txt = document.getElementById('gps-badge-text');
+    if (txt) txt.textContent = `🛰 GPS記録中 ${n}地点・長押しで停止`;
+    el.style.display = 'flex';
+  } else {
+    el.style.display = 'none';
+  }
+  updateQuickObs();
+}
+/* 観察ログへ即戻る: 調査中(観察ログあり or GPS記録中)は右下に常時ボタンを表示 */
+function updateQuickObs() {
+  const el = document.getElementById('quick-obs'); if (!el) return;
+  let n = 0; try { n = (entryValues.obsLog ? JSON.parse(entryValues.obsLog) : []).length; } catch (e) {}
+  const active = n > 0 || gpsWatchId != null;
+  el.style.display = active ? 'inline-flex' : 'none';
+  const t = document.getElementById('quick-obs-text'); if (t) t.textContent = n ? `⏱ 観察ログへ (${n})` : '⏱ 観察ログへ';
+}
+function jumpToObsLog() {
+  if (!editingId) showTab('entry'); // 編集中なら独立画面が開いているのでそのまま
+  setTimeout(() => {
+    const a = document.getElementById('obs-add-anchor');
+    if (a) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, 60);
+}
+
+/* 写真の拡大表示(独立の全画面ダイアログ。同時に開くモーダルは1つにして固まらないように) */
+let _pz = { scale: 1, tx: 0, ty: 0 };
+let _pvPinch = null, _pvPan = null, _pvLastTap = 0;
+function pvApply() { const im = document.getElementById('photo-viewer-img'); if (im) im.style.transform = `translate(-50%,-50%) translate(${_pz.tx}px,${_pz.ty}px) scale(${_pz.scale})`; }
+function pvReset() { _pz = { scale: 1, tx: 0, ty: 0 }; pvApply(); }
+function openPhoto(url) {
+  const dlg = document.getElementById('detail-dialog');
+  const pv = document.getElementById('photo-viewer'), im = document.getElementById('photo-viewer-img');
+  if (!pv || !im) return;
+  try { if (dlg && dlg.open) dlg.close(); } catch (e) {} // 写真表示中はモーダルを1つに(入れ子回避)
+  im.src = url; pvReset();
+  try { pv.showModal(); } catch (e) { pv.setAttribute('open', ''); }
+}
+function closePhoto() {
+  const pv = document.getElementById('photo-viewer'), im = document.getElementById('photo-viewer-img'), dlg = document.getElementById('detail-dialog');
+  if (pv) { try { if (pv.open) pv.close(); } catch (e) {} pv.removeAttribute('open'); }
+  if (im) im.src = '';
+  try { if (dlg && !dlg.open && detailId) dlg.showModal(); } catch (e) {} // 元の詳細画面へ戻す
+}
+const _pvDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+function pvTouchStart(e) {
+  if (e.touches.length === 2) { _pvPinch = { d: _pvDist(e.touches), s: _pz.scale }; _pvPan = null; e.preventDefault(); }
+  else if (e.touches.length === 1) {
+    const now = Date.now();
+    if (now - _pvLastTap < 300) { _pz.scale = _pz.scale > 1 ? 1 : 2.5; if (_pz.scale === 1) { _pz.tx = 0; _pz.ty = 0; } pvApply(); _pvLastTap = 0; e.preventDefault(); return; }
+    _pvLastTap = now;
+    if (_pz.scale > 1) { _pvPan = { x: e.touches[0].clientX, y: e.touches[0].clientY }; e.preventDefault(); }
+  }
+}
+function pvTouchMove(e) {
+  if (_pvPinch && e.touches.length === 2) { _pz.scale = Math.min(6, Math.max(1, _pvPinch.s * _pvDist(e.touches) / _pvPinch.d)); if (_pz.scale === 1) { _pz.tx = 0; _pz.ty = 0; } pvApply(); e.preventDefault(); }
+  else if (_pvPan && e.touches.length === 1) { _pz.tx += e.touches[0].clientX - _pvPan.x; _pz.ty += e.touches[0].clientY - _pvPan.y; _pvPan = { x: e.touches[0].clientX, y: e.touches[0].clientY }; pvApply(); e.preventDefault(); }
+}
+function pvTouchEnd(e) { if (e.touches.length < 2) _pvPinch = null; if (e.touches.length === 0) _pvPan = null; }
+
+/* バッジ操作: 短タップ=記録画面へ / 長押し=確認して停止 */
+let _gpsPressTimer = null, _gpsLongFired = false;
+function gpsBadgeDown() {
+  _gpsLongFired = false;
+  clearTimeout(_gpsPressTimer);
+  _gpsPressTimer = setTimeout(() => { _gpsLongFired = true; confirmStopGps(); }, 650);
+}
+function gpsBadgeUp() { clearTimeout(_gpsPressTimer); }
+function gpsBadgeCancel() { clearTimeout(_gpsPressTimer); }
+function gpsBadgeClick() { if (_gpsLongFired) { _gpsLongFired = false; return; } showTab('entry'); }
+function confirmStopGps() {
+  if (gpsWatchId == null) { updateGpsBadge(); return; }
+  if (confirm('GPSログを停止しますか?')) {
+    stopGpsLog(true);
+    renderEntryForm();
+    toast('GPSログを停止しました');
+  }
+}
+
+/* 観察ログの時刻をGPSログと照合して推定位置を返す */
+function obsLocation(rec, e) {
+  const track = rec.values.gpsLog ? JSON.parse(rec.values.gpsLog) : [];
+  const ts = timeToSec(e.time);
+  const real = gpsPoints(track);
+  if (!real.length || ts == null) return null;
+  let best = null, bestDiff = Infinity;
+  for (const p of real) {
+    const d = Math.abs((timeToSec(p.t) ?? Infinity) - ts);
+    if (d < bestDiff) { bestDiff = d; best = p; }
+  }
+  return best ? [best.lat, best.lng] : null;
+}
+
+/* ===== 音声入力(観察ログ備考) =====
+ * iPhoneアプリ: ネイティブ音声認識ブリッジ(window.webkit.messageHandlers.speech)
+ * ブラウザ: Web Speech API / どちらもなければキーボードのマイクを案内 */
+let speechActive = false;
+let speechBase = '';
+let obsSpeechBase = ''; // 観察ログ音声の開始時点の備考内容(再録音で消さず追記するため)
+let obsNotesMode = false; // 候補確定後、以降の発話は備考(生物名以外)として追記するモード
+let speechRestarting = false; // 認識セッション作り直し中(録音は継続扱い)
+let webSpeech = null;
+let speechTargetId = 'obs-new-remarks';
+let speechMode = 'text'; // 'text' | 'number'
+let kataMode = false;
+
+const hasNativeSpeech = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.speech);
+
+/* 音声認識のヒント語彙: 学習した生物名を最優先し、シード辞書で補う(上限600語)。
+   全2.4万件は渡せないため、認識後は nearestSpecies で辞書に近い和名へ補正する */
+function speechVocab() {
+  try { return speciesDictAll().slice(0, 600); } catch (e) { return []; }
+}
+
+function setMicUI(on) {
+  document.querySelectorAll('[id^="mic-btn-"]').forEach(b => {
+    b.textContent = b.dataset.micLabel || '🎤';       // 既定ラベルへ戻す(録音中の⏹を解除)
+    b.style.background = b.dataset.micBg || '';
+  });
+  if (on) {
+    const b = document.getElementById('mic-btn-' + speechTargetId);
+    if (b) { b.textContent = b.id === 'mic-btn-obs-combo' ? '⏹ 録音中(タップで停止)' : '⏹'; b.style.background = '#dc2626'; }
+  }
+}
+/* 観察ログのフィールドを手で編集し始めたら録音を止める(音声入力の上書きで消えるのを防ぐ) */
+function stopObsSpeechForEdit() {
+  if (speechActive && speechMode === 'obs') { speechActive = false; stopSpeech(); setMicUI(false); }
+}
+
+function toggleSpeech(targetId = 'obs-new-remarks', mode = 'text') {
+  if (speechActive) { stopSpeech(); return; }
+  speechTargetId = targetId;
+  speechMode = mode;
+  if (mode === 'obs') {
+    speechBase = '';
+    obsNotesMode = false; // 新しい録音開始時は生物名モードから
+    obsSpeechBase = (document.getElementById('obs-new-remarks')?.value || '').trim(); // 既存の備考を保持して追記
+  } else {
+    const input = document.getElementById(targetId);
+    if (!input) return;
+    speechBase = mode === 'text' ? input.value.trim() : '';
+  }
+
+  if (hasNativeSpeech()) {
+    speechActive = true;
+    setMicUI(true);
+    // 生物名辞書を認識のヒント(contextualStrings)として渡し、和名を拾いやすくする
+    window.webkit.messageHandlers.speech.postMessage({ type: 'start', vocab: speechVocab() });
+  } else if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    webSpeech = new SR();
+    webSpeech.lang = 'ja-JP';
+    webSpeech.interimResults = true;
+    webSpeech.continuous = true;
+    webSpeech.onresult = ev => {
+      let text = '';
+      for (const res of ev.results) text += res[0].transcript;
+      window.__speechResult(text, false);
+    };
+    webSpeech.onend = () => window.__speechEnded();
+    webSpeech.onerror = ev => window.__speechError(ev.error);
+    speechActive = true;
+    setMicUI(true);
+    webSpeech.start();
+  } else {
+    alert('この環境では音声入力ボタンは使えません。備考欄をタップしてキーボードのマイクボタンをご利用ください。');
+  }
+}
+
+function stopSpeech() {
+  if (hasNativeSpeech()) window.webkit.messageHandlers.speech.postMessage({ type: 'stop' });
+  if (webSpeech) { try { webSpeech.stop(); } catch (e) {} }
+}
+
+/* ネイティブ/Web共通のコールバック */
+const toHankaku = s => String(s).replace(/[０-９．]/g, ch => ch === '．' ? '.' : String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+const hira2kata = s => String(s).replace(/[ぁ-ゖ]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+
+window.__speechResult = (text, isFinal, reading) => {
+  if (!speechActive || speechRestarting) return; // 停止後・セッション作り直し中の結果は無視
+  if (speechMode === 'obs') { applyObsSpeech(text, isFinal, reading); return; }
+  const input = document.getElementById(speechTargetId);
+  if (!input) return;
+  if (speechMode === 'number') {
+    // 「水深12.5メートル」等の発話から数値だけを抜き出す
+    const m = toHankaku(text).match(/-?\d+(\.\d+)?/g);
+    if (m) input.value = m[m.length - 1];
+  } else {
+    let t = text;
+    if (kataMode) t = hira2kata(t);
+    // 生物名の手動追加欄では、確定時に読み(reading)を優先して辞書へスナップ
+    if (speechTargetId === 'species-add-input' && isFinal && t.trim()) { const snap = nearestSpecies(t, reading); if (snap) t = snap; }
+    input.value = (speechBase ? speechBase + ' ' : '') + t;
+    if (speechTargetId === 'species-add-input') renderAddCand(input.value);
+  }
+};
+
+/* 観察ログ一括音声: 「◯メートル ◯度 生物名◯◯ 備考△△」を 水深/水温/備考 へ自動振り分け。
+   ・「メートル」までが水深、「度」までが水温
+   ・「生物名」の後を種名(辞書へスナップ)、「備考」の後を生物名以外の説明として扱う
+   ・キーワードが無ければ残り全体を生物名として扱う(従来動作) */
+function applyObsSpeech(text, isFinal, reading) {
+  const t = toHankaku(String(text));
+  const depEl = document.getElementById('obs-new-depth');
+  const tmpEl = document.getElementById('obs-new-temp');
+  const remEl = document.getElementById('obs-new-remarks');
+  const dep = t.match(/(-?\d+(?:\.\d+)?)\s*(?:メートル|メーター|ｍ|m)/i);
+  const tmp = t.match(/(-?\d+(?:\.\d+)?)\s*(?:度|℃|°)/);
+  if (dep && depEl) depEl.value = dep[1];
+  if (tmp && tmpEl) tmpEl.value = tmp[1];
+  const hasKw = /生物名|備考|メモ/.test(t);
+  let rest = t
+    .replace(/(-?\d+(?:\.\d+)?)\s*(?:メートル|メーター|ｍ|m)/ig, '')
+    .replace(/(-?\d+(?:\.\d+)?)\s*(?:度|℃|°)/g, '')
+    .replace(/水深|水温|深さ|温度/g, '')
+    .trim();
+  const trim = s => String(s || '').replace(/^[\s、。,.・:：]+|[\s、。,.・:：]+$/g, '').trim();
+  const hasBioKw = /生物名/.test(rest), hasBkKw = /備考|メモ/.test(rest);
+  let species = '', other = '';
+  if (hasBioKw) { const m = rest.match(/生物名\s*[:：]?\s*([\s\S]*?)(?=備考|メモ|$)/); species = trim(m ? m[1] : ''); }
+  if (hasBkKw) { const m = rest.match(/(?:備考|メモ)\s*[:：]?\s*([\s\S]*)$/); other = trim(m ? m[1] : ''); }
+  if (!hasBioKw && !hasBkKw) {
+    // キーワードなし: 通常は生物名扱い。ただし候補確定後(備考モード)は備考として追記
+    if (obsNotesMode) other = trim(rest); else species = trim(rest);
+  }
+  if (kataMode) species = hira2kata(species);
+  // 生物名を採用する場面か(備考モードでキーワード無しなら生物名スナップはしない)
+  const wantSpecies = hasBioKw || (!hasBkKw && !obsNotesMode);
+  // 生物名部分の「読み」を取り出す(漢字化に強い): 読みの「セイブツメイ〜(ビコウ/メモまで)」
+  let spReading = '';
+  if (reading && wantSpecies) {
+    const rk = kataNorm(reading);
+    const mr = rk.match(/セイブツメイ([\s\S]*?)(?=ビコウ|メモ|$)/);
+    if (mr) spReading = mr[1];
+    else if (!hasKw && !dep && !tmp) spReading = rk; // 種名だけ言った場合は全体を読みとみなす
+  }
+  // 読みがあれば最良候補へスナップ(暫定結果でも)。無ければ確定時にテキストで補正
+  if (spReading) { const c = speciesCandidates(spReading, 1)[0]; if (c) species = c; }
+  else if (isFinal && wantSpecies && species && extractSpeciesNames(species).length === 0) { const c = nearestSpecies(species, ''); if (c) species = c; }
+  if (remEl) {
+    // 既存の備考(手入力・前回音声)を残して追記(再録音で消えないように)
+    remEl.value = [obsSpeechBase, species, other].filter(Boolean).join(' ');
+    renderCandBox('obs-cand', (wantSpecies ? (spReading || species) : ''), 'pickObsCand'); // 候補は「読み」から
+  }
+}
+window.__speechEnded = () => {
+  if (speechRestarting) return; // セッション作り直し中は録音状態を維持
+  speechActive = false;
+  webSpeech = null;
+  setMicUI(false);
+};
+window.__speechError = msg => {
+  if (speechRestarting) return;
+  speechActive = false;
+  webSpeech = null;
+  setMicUI(false);
+  if (msg && msg !== 'aborted' && msg !== 'no-speech') alert('音声入力エラー: ' + msg);
+};
+
+/* 候補確定後も録音を続けるため、認識セッションだけを作り直す(以降は備考として追記) */
+function restartObsSpeech() {
+  if (!(speechActive && speechMode === 'obs')) return;
+  obsSpeechBase = (document.getElementById('obs-new-remarks')?.value || '').trim();
+  obsNotesMode = true;
+  speechRestarting = true;
+  if (hasNativeSpeech()) {
+    window.webkit.messageHandlers.speech.postMessage({ type: 'stop' });
+    setTimeout(() => {
+      if (speechActive) window.webkit.messageHandlers.speech.postMessage({ type: 'start', vocab: speechVocab() });
+      speechRestarting = false;
+    }, 350);
+  } else if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+    try { webSpeech && webSpeech.stop(); } catch (e) {}
+    setTimeout(() => {
+      try {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        webSpeech = new SR(); webSpeech.lang = 'ja-JP'; webSpeech.interimResults = true; webSpeech.continuous = true;
+        webSpeech.onresult = ev => { let x = ''; for (const r of ev.results) x += r[0].transcript; window.__speechResult(x, false); };
+        webSpeech.onend = () => window.__speechEnded(); webSpeech.onerror = ev => window.__speechError(ev.error);
+        if (speechActive) webSpeech.start();
+      } catch (e) {}
+      speechRestarting = false;
+    }, 350);
+  } else { speechRestarting = false; }
+}
+
+function parseGps(str) {
+  if (!str) return null;
+  const p = String(str).split(',').map(s => parseFloat(s.trim()));
+  return (p.length === 2 && p.every(n => isFinite(n))) ? p : null;
+}
+
+function addObs(key) {
+  const log = entryValues[key] ? JSON.parse(entryValues[key]) : [];
+  log.push({
+    time: nowSec(),
+    depth: document.getElementById('obs-new-depth').value.trim(),
+    temp: document.getElementById('obs-new-temp').value.trim(),
+    remarks: document.getElementById('obs-new-remarks').value.trim(),
+  });
+  entryValues[key] = JSON.stringify(log);
+  // 記録に追加したら音声入力を確実に停止(マイクが生きたまま残らないように)
+  if (speechActive) { speechActive = false; obsNotesMode = false; stopSpeech(); setMicUI(false); }
+  // 開始時刻が未入力なら最初のログ時刻をセット
+  if (!entryValues.time) entryValues.time = nowStr();
+  saveDraft(); // 追加のたび即保存(消失防止)
+  renderEntryForm();
+  toast(`${nowSec()} で記録しました`);
+}
+
+function updObs(key, i, prop, val) {
+  const log = JSON.parse(entryValues[key] || '[]');
+  if (log[i]) { log[i][prop] = val; entryValues[key] = JSON.stringify(log); }
+  if (prop === 'remarks') scheduleSpeciesRefresh();
+}
+
+function removeObs(key, i) {
+  if (!confirm('このログ行を削除しますか?')) return;
+  const log = JSON.parse(entryValues[key] || '[]');
+  log.splice(i, 1);
+  entryValues[key] = JSON.stringify(log);
+  renderEntryForm();
+}
+
+function getGps(key, btn) {
+  if (!navigator.geolocation) { alert('この環境では位置情報を取得できません'); return; }
+  btn.textContent = '取得中…';
+  navigator.geolocation.getCurrentPosition(
+    pos => { setVal(key, pos.coords.latitude.toFixed(6) + ',' + pos.coords.longitude.toFixed(6)); },
+    err => { btn.textContent = '📍 現在地'; alert('位置情報を取得できませんでした: ' + err.message); },
+    { enableHighAccuracy: true, timeout: 15000 }
+  );
+}
+
+/* 写真: 複数選択可。長辺800pxに縮小してJPEG保存。
+ * iPhone写真はEXIF回転情報を持つため、createImageBitmapで正しい向きに補正してから描画
+ * (これをしないと横向き撮影が縦長に化ける)。 */
+async function addPhoto(key, input) {
+  const files = Array.from(input.files || []);
+  input.value = '';
+  if (!files.length) return;
+  const max = 800;
+  const shrink = (w, h) => { const s = Math.min(1, max / Math.max(w, h)); return [Math.round(w * s), Math.round(h * s)]; };
+
+  for (const file of files) {
+    try {
+      let dataUrl = null;
+      // 1) createImageBitmap(EXIF反映) → 最も確実
+      if (window.createImageBitmap) {
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          const [w, h] = shrink(bmp.width, bmp.height);
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+          bmp.close && bmp.close();
+          dataUrl = cv.toDataURL('image/jpeg', 0.7);
+        } catch (e) { dataUrl = null; }
+      }
+      // 2) フォールバック: 通常のImage(EXIF非対応環境)
+      if (!dataUrl) {
+        dataUrl = await new Promise((res, rej) => {
+          const img = new Image();
+          img.onload = () => {
+            const [w, h] = shrink(img.width, img.height);
+            const cv = document.createElement('canvas');
+            cv.width = w; cv.height = h;
+            cv.getContext('2d').drawImage(img, 0, 0, w, h);
+            URL.revokeObjectURL(img.src);
+            res(cv.toDataURL('image/jpeg', 0.7));
+          };
+          img.onerror = rej;
+          img.src = URL.createObjectURL(file);
+        });
+      }
+      const uris = entryValues[key] ? JSON.parse(entryValues[key]) : [];
+      uris.push(dataUrl);
+      entryValues[key] = JSON.stringify(uris);
+    } catch (e) { /* この1枚をスキップ */ }
+  }
+  renderEntryForm();
+}
+function removePhoto(key, idx) {
+  if (!confirm('この写真を削除しますか?')) return;
+  const uris = JSON.parse(entryValues[key] || '[]');
+  uris.splice(idx, 1);
+  entryValues[key] = JSON.stringify(uris);
+  renderEntryForm();
+}
+
+function saveEntry() {
+  // この記録がGPS記録中の当事者なら停止して終了時GPSをセット。
+  // 別記録のGPS記録中なら止めない(履歴の編集保存でログが止まる不具合の対策)
+  if (gpsSession && gpsSession.ownerId === currentOwner()) stopGpsLog(true);
+  const fields = getFields();
+  const missing = fields.filter(f => f.required && !entryValues[f.key]);
+  if (missing.length) { alert(missing.map(f => f.label).join('、') + ' を入力してください'); return; }
+
+  // 出現生物まとめを確定して値に保存(生物名で検索できるように)。
+  // 学習は手動追加時のみ(自動抽出名は「〜の一種」等の表示形なので辞書へは入れない)
+  entryValues.speciesList = JSON.stringify(recordSpeciesNames(entryValues));
+
+  const records = getRecords();
+  const now = new Date().toISOString();
+  if (editingId) {
+    const rec = records.find(r => r.id === editingId);
+    if (rec) { rec.values = { ...entryValues }; rec.updatedAt = now; }
+  } else {
+    records.push({ id: uuid(), createdAt: now, updatedAt: now, values: { ...entryValues } });
+  }
+  try {
+    setRecords(records);
+  } catch (e) {
+    alert('保存容量が上限に達しました。写真を減らすか、Excel出力後に古い記録を削除してください。');
+    return;
+  }
+  const wasEditing = !!editingId;
+  clearDraft(); // 保存できたら記録中データ(下書き)を消す(新規・編集とも)
+  toast(wasEditing ? '更新しました' : '保存しました');
+  if (wasEditing) {
+    closeEditModal(); // 独立編集画面を閉じて新規入力を復元
+  } else {
+    editingId = null;
+    entryValues = newEntryValues();
+    stashedNewEntry = null;
+    renderEntryForm();
+  }
+  showTab('history');
+}
+
+function cancelEdit() {
+  if (gpsSession && gpsSession.ownerId === currentOwner()) stopGpsLog(false);
+  if (editingId) { closeEditModal(); return; } // 独立編集画面を閉じる
+  entryValues = newEntryValues();
+  stashedNewEntry = null;
+  renderEntryForm();
+}
+
+/* ========== 履歴 ========== */
+/* 検索一致判定: 全項目 + 出現生物名(生物名で記録を検索できる) */
+function recordMatchesQuery(r, q) {
+  if (Object.entries(r.values).some(([k, v]) => k !== 'photos' && String(v).toLowerCase().includes(q))) return true;
+  return recordSpeciesCached(r.values).some(n => n.toLowerCase().includes(q));
+}
+
+function renderHistory() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  let records = getRecords();
+  if (q) records = records.filter(r => recordMatchesQuery(r, q));
+  records.sort((a, b) => ((b.values.date||'') + (b.values.time||'')).localeCompare((a.values.date||'') + (a.values.time||'')));
+
+  const list = document.getElementById('history-list');
+  if (!records.length) {
+    list.innerHTML = `<div class="empty">記録がありません。<br>「記録する」タブから追加するか、Excelを取り込んでください。</div>`;
+    return;
+  }
+  list.innerHTML = records.map(r => {
+    const v = r.values;
+    const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+    const logSum = log.map(e => e.remarks).filter(Boolean).join('、');
+    const sum = [logSum, v.caught].filter(Boolean).join(' / ');
+    const nPhotos = v.photos ? JSON.parse(v.photos).length : 0;
+    const timeRange = log.length
+      ? `⏱ ${log[0].time || ''}〜${log[log.length - 1].time || ''} (${log.length}件)` : '';
+    const onclick = selectMode ? `toggleHistorySelect('${r.id}')` : `openDetail('${r.id}')`;
+    const chk = selectMode ? `<input type="checkbox" ${selectedIds.has(r.id) ? 'checked' : ''} style="margin-right:8px;transform:scale(1.3)" onclick="event.stopPropagation();toggleHistorySelect('${r.id}')">` : '';
+    return `<div class="card" style="${selectMode && selectedIds.has(r.id) ? 'border-color:#0284c7;background:#f0f9ff' : ''}" onclick="${onclick}">
+      <div class="head"><span class="date">${chk}${esc(v.title || `${v.date || '日付なし'} ${v.time || ''}`)}</span>
+        <span>${timeRange ? `<span class="badge" style="background:#e0f2fe;color:#0369a1">${esc(timeRange)}</span> ` : ''}${nPhotos ? `<span class="badge">📷 ${nPhotos}</span>` : ''}</span></div>
+      ${v.title ? `<div class="meta">${esc(v.date || '')} ${esc(v.time || '')}</div>` : ''}
+      <div class="place">${esc([v.seaArea, v.location].filter(Boolean).join(' ') || '場所未記入')}${v.weather ? ' ' + esc(v.weather) : ''}</div>
+      ${sum ? `<div class="sum">${esc(sum.slice(0, 80))}</div>` : ''}
+      ${(() => { const sp = recordSpeciesCached(v); return sp.length ? `<div class="sp-chips">${sp.slice(0, 8).map(n => `<span class="sp-chip">${esc(n)}</span>`).join('')}${sp.length > 8 ? `<span class="sp-chip more">+${sp.length - 8}</span>` : ''}</div>` : ''; })()}
+      ${v.boat ? `<div class="meta">🚢 ${esc(v.boat)}${v.crew ? ' / ' + esc(v.crew) : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+/* ===== 履歴のまとめて選択・出力 ===== */
+let selectMode = false;
+const selectedIds = new Set();
+
+function toggleSelectMode() {
+  selectMode = !selectMode;
+  if (!selectMode) selectedIds.clear();
+  document.getElementById('bulk-bar').classList.toggle('hidden', !selectMode);
+  document.getElementById('select-mode-btn').textContent = selectMode ? '✕ 選択をやめる' : '☑ まとめて選択';
+  updateBulkCount();
+  renderHistory();
+}
+function toggleHistorySelect(id) {
+  if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+  updateBulkCount();
+  renderHistory();
+}
+function updateBulkCount() {
+  const el = document.getElementById('bulk-count');
+  if (el) el.textContent = `${selectedIds.size}件選択`;
+}
+function selectAllHistory() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  getRecords().forEach(r => {
+    if (!q || recordMatchesQuery(r, q)) selectedIds.add(r.id);
+  });
+  updateBulkCount();
+  renderHistory();
+}
+function clearHistorySelection() { selectedIds.clear(); updateBulkCount(); renderHistory(); }
+/* まとめてExcel: 記録ごとの日報Excelを作り、1つのZIPで出力 */
+async function exportBulkExcel(ids) {
+  if (!ids.length) { toast('少なくとも1件選んでください'); return; }
+  if (typeof JSZip === 'undefined' || typeof ExcelJS === 'undefined') { alert('出力用ライブラリを読み込めませんでした。オンラインで再読み込みしてください。'); return; }
+  const recs = getRecords().filter(r => ids.includes(r.id))
+    .sort((a, b) => ((a.values.date || '') + (a.values.time || '')).localeCompare((b.values.date || '') + (b.values.time || '')));
+  toast(`Excel日報を作成中…(${recs.length}件)`);
+  try {
+    const zip = new JSZip();
+    const used = {};
+    for (const rec of recs) {
+      const out = await exportReportWithMap(rec, true);
+      if (!out) continue;
+      let fn = out.filename;
+      if (used[fn]) fn = fn.replace(/\.xlsx$/, `_${used[fn]}.xlsx`); // 同名回避
+      used[out.filename] = (used[out.filename] || 0) + 1;
+      zip.file(fn, out.blob);
+    }
+    const content = await zip.generateAsync({ type: 'blob' });
+    downloadBlob(content, `日報Excel_${todayStr()}_${recs.length}件.zip`);
+    toast(`${recs.length}件の日報Excelを出力しました`);
+  } catch (e) { alert('出力に失敗しました: ' + e.message); }
+}
+
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+}
+
+function openDetail(id) {
+  detailId = id;
+  const rec = getRecords().find(r => r.id === id);
+  if (!rec) return;
+  const fields = getFields();
+  document.getElementById('detail-body').innerHTML = fields.map(f => {
+    const v = rec.values[f.key];
+    let html;
+    if (!v) html = `<div class="v none">—</div>`;
+    else if (f.type === 'photos') {
+      html = `<div class="thumbs">` + JSON.parse(v).map(u => `<img src="${u}" onclick="openPhoto('${u}')">`).join('') + `</div>`;
+    } else if (f.type === 'obslog') {
+      const log = JSON.parse(v);
+      html = log.length
+        ? `<div class="obs-timeline" style="margin-top:6px">` + log.map(e => {
+            const loc = obsLocation(rec, e);
+            const env = [
+              e.depth ? `水深${esc(e.depth)}m` : '', e.temp ? `水温${esc(e.temp)}℃` : '',
+              loc ? `📍${loc[0].toFixed(5)},${loc[1].toFixed(5)}` : '',
+            ].filter(Boolean).join(' ');
+            return `<div class="obs-tl-item"><span class="obs-tl-time">${esc(e.time || '--:--')}</span>${env ? `<span class="obs-tl-env">${env}</span>` : ''}<div class="obs-tl-rem">${esc(e.remarks || '')}</div></div>`;
+          }).join('') + `</div>`
+        : `<div class="v none">—</div>`;
+    } else if (f.type === 'gpslog') {
+      const arr = JSON.parse(v);
+      const real = gpsPoints(arr);
+      const nSeg = gpsSegments(arr).length;
+      html = real.length
+        ? `<div class="v">${real.length}地点${nSeg > 1 ? ` / ${nSeg}区間` : ''} (${esc(real[0].t)}〜${esc(real[real.length - 1].t)})</div>`
+        : `<div class="v none">—</div>`;
+    } else {
+      html = `<div class="v">${esc(v)}${f.unit ? ' ' + esc(f.unit) : ''}</div>`;
+    }
+    return `<div class="detail-item"><div class="k">${esc(f.label)}</div>${html}</div>`;
+  }).join('');
+  // 採集生物(先頭に表示。搬入記録の候補)
+  const coll = collectedFromRecord(rec.values);
+  if (coll.length) {
+    const chips = `<div class="sp-chips" style="margin-top:2px">${coll.map(c => `<span class="sp-chip" style="background:#fef3c7;border-color:#fcd34d;color:#92400e">${esc(c.species)} ×${c.count}${c.tentative ? '(目安)' : ''}</span>`).join('')}</div>`;
+    document.getElementById('detail-body').insertAdjacentHTML('afterbegin',
+      `<div class="detail-item"><div class="k">🪣 採集生物 (${coll.length}種・搬入候補)</div>${chips}</div>`);
+  }
+  // 出現生物まとめ(先頭に表示)
+  const sp = recordSpeciesNames(rec.values); // 詳細も最新の抽出(「？」保持・除外反映)
+  if (sp.length) {
+    const chips = `<div class="sp-chips" style="margin-top:2px">${sp.map(n => `<span class="sp-chip">${esc(n)}</span>`).join('')}</div>`;
+    document.getElementById('detail-body').insertAdjacentHTML('afterbegin',
+      `<div class="detail-item"><div class="k">🐟 出現生物 (${sp.length}種)</div>${chips}</div>`);
+  }
+  document.getElementById('detail-dialog').showModal();
+}
+
+function editFromDetail() {
+  const rec = getRecords().find(r => r.id === detailId);
+  if (!rec) return;
+  // 新規記録の入力中なら退避して、編集終了後に元へ戻す(他項目が消えない対策)
+  if (!editingId) stashedNewEntry = entryValues;
+  editingId = detailId;
+  entryValues = { ...rec.values };
+  document.getElementById('detail-dialog').close();
+  document.getElementById('edit-modal').classList.remove('hidden'); // 独立編集画面を開く
+  renderEntryForm();
+}
+
+/* 再記録: 保存済みの記録を開いて続きを記録する(設置→回収など)。
+   GPSログは「再開」で別区間になり、中断中は線でつながない。観察ログもそのまま追記できる。 */
+function reRecord() {
+  const rec = getRecords().find(r => r.id === detailId);
+  if (!rec) return;
+  editFromDetail();       // 独立編集画面でこの記録を開く
+  headerCollapsed = true; // 基本情報は畳んで観察ログ/GPSをすぐ触れるように
+  renderEntryForm();
+  toast('続きを記録できます。GPSは「再開」で別区間になります');
+}
+
+/* 編集画面を閉じて新規入力を復元 */
+function closeEditModal() {
+  document.getElementById('edit-modal').classList.add('hidden');
+  editingId = null;
+  entryValues = stashedNewEntry || newEntryValues();
+  stashedNewEntry = null;
+  renderEntryForm();
+}
+
+function deleteFromEdit() {
+  if (!confirm('この記録を削除しますか?')) return;
+  const id = editingId;
+  if (gpsSession && gpsSession.ownerId === id) stopGpsLog(false);
+  setRecords(getRecords().filter(r => r.id !== id));
+  closeEditModal();
+  toast('削除しました');
+  showTab('history');
+}
+
+function deleteFromDetail() {
+  if (!confirm('この記録を削除しますか?')) return;
+  setRecords(getRecords().filter(r => r.id !== detailId));
+  document.getElementById('detail-dialog').close();
+  toast('削除しました');
+  renderHistory();
+}
+
+/* ========== Excel入出力 ========== */
+function headerLabel(f) { return f.unit ? `${f.label}(${f.unit})` : f.label; }
+
+function exportExcel(onlyRecords) {
+  const fields = getFields().filter(f => !['photos', 'obslog', 'gpslog'].includes(f.type));
+  const records = (onlyRecords || getRecords()).slice().sort((a, b) =>
+    ((a.values.date||'') + (a.values.time||'')).localeCompare((b.values.date||'') + (b.values.time||'')));
+
+  // シート1: 調査記録(1調査=1行)
+  const header = ['ID', ...fields.map(headerLabel)];
+  const rows = records.map(r => [r.id, ...fields.map(f => {
+    const v = r.values[f.key] ?? '';
+    return f.type === 'number' && v !== '' ? Number(v) : v;
+  })]);
+  const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  ws['!cols'] = [{ wch: 10 }, ...fields.map(f => f.type === 'multiline' ? { wch: 40 } : { wch: 14 })];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '調査記録');
+
+  // シート2: 観察ログ(1観察=1行、調査IDで紐付け)
+  const logHeader = ['調査ID', '日付', '時刻', '水深(m)', '水温(℃)', '備考'];
+  const logRows = [];
+  let nLogs = 0;
+  for (const r of records) {
+    const log = r.values.obsLog ? JSON.parse(r.values.obsLog) : [];
+    for (const e of log) {
+      logRows.push([
+        r.id, r.values.date ?? '', e.time ?? '',
+        e.depth !== '' && e.depth != null ? Number(e.depth) : '',
+        e.temp !== '' && e.temp != null ? Number(e.temp) : '',
+        e.remarks ?? '',
+      ]);
+      nLogs++;
+    }
+  }
+  const wsLog = XLSX.utils.aoa_to_sheet([logHeader, ...logRows]);
+  wsLog['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 9 }, { wch: 9 }, { wch: 50 }];
+  XLSX.utils.book_append_sheet(wb, wsLog, '観察ログ');
+
+  // シート3: GPSログ(航跡。1地点=1行)
+  const gpsHeader = ['調査ID', '日付', '時刻', '緯度', '経度'];
+  const gpsRows = [];
+  for (const r of records) {
+    const pts = r.values.gpsLog ? JSON.parse(r.values.gpsLog) : [];
+    for (const p of gpsPoints(pts)) gpsRows.push([r.id, r.values.date ?? '', p.t, p.lat, p.lng]);
+  }
+  const wsGps = XLSX.utils.aoa_to_sheet([gpsHeader, ...gpsRows]);
+  wsGps['!cols'] = [{ wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 12 }];
+  XLSX.utils.book_append_sheet(wb, wsGps, 'GPSログ');
+
+  XLSX.writeFile(wb, `調査記録_${todayStr()}.xlsx`);
+  toast(`調査${records.length}件・観察ログ${nLogs}件を出力しました`);
+}
+
+function importExcel(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false });
+      if (aoa.length < 2) { alert('データ行がありません'); return; }
+
+      const fields = getFields();
+      const header = aoa[0].map(h => String(h ?? '').trim());
+      const idCol = header.indexOf('ID');
+      const keyByCol = header.map(h => {
+        const f = fields.find(f => f.label === h || headerLabel(f) === h || f.key === h);
+        return f ? f.key : null;
+      });
+      if (keyByCol.every(k => !k)) { alert('ヘッダ行が既存の項目と一致しません。Excel出力した様式をご利用ください。'); return; }
+
+      // 観察ログシート: 調査ID → ログ配列
+      const logsBySurvey = {};
+      const wsLog = wb.Sheets['観察ログ'];
+      if (wsLog) {
+        const logAoa = XLSX.utils.sheet_to_json(wsLog, { header: 1, raw: false });
+        const lh = (logAoa[0] || []).map(h => String(h ?? '').trim());
+        const col = name => lh.indexOf(name);
+        const cId = col('調査ID'), cTime = col('時刻'), cDepth = col('水深(m)'), cTemp = col('水温(℃)'), cRem = col('備考');
+        for (const row of logAoa.slice(1)) {
+          if (!row || cId < 0 || !row[cId]) continue;
+          const sid = String(row[cId]).trim();
+          (logsBySurvey[sid] = logsBySurvey[sid] || []).push({
+            time: cTime >= 0 ? String(row[cTime] ?? '').trim() : '',
+            depth: cDepth >= 0 ? String(row[cDepth] ?? '').trim() : '',
+            temp: cTemp >= 0 ? String(row[cTemp] ?? '').trim() : '',
+            remarks: cRem >= 0 ? String(row[cRem] ?? '').trim() : '',
+          });
+        }
+      }
+
+      // GPSログシート: 調査ID → 航跡配列
+      const gpsBySurvey = {};
+      const wsGps = wb.Sheets['GPSログ'];
+      if (wsGps) {
+        const gpsAoa = XLSX.utils.sheet_to_json(wsGps, { header: 1, raw: false });
+        const gh = (gpsAoa[0] || []).map(h => String(h ?? '').trim());
+        const gcol = name => gh.indexOf(name);
+        const gId = gcol('調査ID'), gT = gcol('時刻'), gLat = gcol('緯度'), gLng = gcol('経度');
+        for (const row of gpsAoa.slice(1)) {
+          if (!row || gId < 0 || !row[gId]) continue;
+          const lat = parseFloat(row[gLat]), lng = parseFloat(row[gLng]);
+          if (!isFinite(lat) || !isFinite(lng)) continue;
+          const sid = String(row[gId]).trim();
+          (gpsBySurvey[sid] = gpsBySurvey[sid] || []).push({ t: gT >= 0 ? String(row[gT] ?? '').trim() : '', lat, lng });
+        }
+      }
+
+      const records = getRecords();
+      let added = 0, updated = 0;
+      const now = new Date().toISOString();
+      for (const row of aoa.slice(1)) {
+        if (!row || row.every(c => c == null || String(c).trim() === '')) continue;
+        const values = {};
+        row.forEach((cell, i) => {
+          if (keyByCol[i] && cell != null && String(cell).trim() !== '') values[keyByCol[i]] = String(cell).trim();
+        });
+        if (!Object.keys(values).length) continue;
+        const rowId = idCol >= 0 && row[idCol] ? String(row[idCol]).trim() : null;
+        if (rowId && logsBySurvey[rowId]) values.obsLog = JSON.stringify(logsBySurvey[rowId]);
+        if (rowId && gpsBySurvey[rowId]) values.gpsLog = JSON.stringify(gpsBySurvey[rowId]);
+
+        const existing = rowId ? records.find(r => r.id === rowId) : null;
+        if (existing) {
+          existing.values = { ...existing.values, ...values };
+          existing.updatedAt = now;
+          updated++;
+        } else {
+          records.push({ id: rowId || uuid(), createdAt: now, updatedAt: now, values });
+          added++;
+        }
+      }
+      setRecords(records);
+      toast(`取込完了: 新規${added}件・更新${updated}件`);
+      renderHistory();
+    } catch (err) {
+      alert('取り込みに失敗しました: ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+  input.value = '';
+}
+
+/* ========== 海しる(海上保安庁)等深線 ==========
+ * depth-contour API (GeoJSON) から等深線を取得してベクトル描画する。
+ * 全国分の巨大ラインが返るため、表示範囲で線分を切り出して使う。 */
+const LS_MSIL_KEY = 'fieldlog.msilKey';
+const getMsilKey = () => (localStorage.getItem(LS_MSIL_KEY) || '').trim();
+
+const MSIL_LAYERS = [
+  { layer: 10, depth: 20,  color: '#93c5fd' },
+  { layer: 11, depth: 50,  color: '#60a5fa' },
+  { layer: 12, depth: 100, color: '#3b82f6' },
+  { layer: 13, depth: 150, color: '#1d4ed8' },
+  { layer: 14, depth: 200, color: '#1e3a8a' },
+];
+const MSIL_ATTR = '等深線: 海上保安庁「海しる」';
+
+function saveMsilKey() {
+  const v = document.getElementById('msil-key').value.trim();
+  if (v) localStorage.setItem(LS_MSIL_KEY, v);
+  else localStorage.removeItem(LS_MSIL_KEY);
+  msilLoadedBbox = null; // 次回表示時に再読込
+  toast(v ? '海しるAPIキーを保存しました' : '海しるAPIキーを削除しました');
+}
+
+const msilFetchCache = {}; // 'layer|bbox' -> lines
+async function fetchMsilLayer(layer, bbox) {
+  const cacheKey = layer + '|' + bbox.map(n => n.toFixed(3)).join(',');
+  if (msilFetchCache[cacheKey]) return msilFetchCache[cacheKey];
+  const url = `https://api.msil.go.jp/depth-contour/v2/MapServer/${layer}/query` +
+    `?f=geojson&geometry=${bbox.join(',')}&geometryType=esriGeometryEnvelope&inSR=4326` +
+    `&returnGeometry=true&subscription-key=${encodeURIComponent(getMsilKey())}`;
+  const r = await fetch(url);
+  if (r.status === 401) throw new Error('海しるAPIキーが無効です。設定タブでキーを確認してください。');
+  if (!r.ok) throw new Error(`海しる等深線の取得に失敗しました (${r.status})`);
+  const j = await r.json();
+  const lines = [];
+  for (const f of j.features || []) {
+    const g = f.geometry;
+    if (!g) continue;
+    const arrs = g.type === 'MultiLineString' ? g.coordinates : [g.coordinates];
+    for (const a of arrs) lines.push(a);
+  }
+  msilFetchCache[cacheKey] = lines;
+  return lines;
+}
+
+/* 表示範囲bbox [w,s,e,n] 内の線分だけを切り出す */
+function clipLines(lines, [w, s, e, n]) {
+  const out = [];
+  for (const line of lines) {
+    let seg = null;
+    for (const c of line) {
+      const inside = c[0] >= w && c[0] <= e && c[1] >= s && c[1] <= n;
+      if (inside) (seg = seg || []).push(c);
+      else if (seg) { if (seg.length > 1) out.push(seg); seg = null; }
+    }
+    if (seg && seg.length > 1) out.push(seg);
+  }
+  return out;
+}
+
+/* ---- ローカル等深線(J-EGG500から生成した contours/ フォルダ) ---- */
+const contourTileMiss = {};
+
+function loadContourTile(x, y) {
+  return new Promise(res => {
+    const key = x + '_' + y;
+    window.CONTOUR_TILES = window.CONTOUR_TILES || {};
+    if (window.CONTOUR_TILES[key]) return res(window.CONTOUR_TILES[key]);
+    if (contourTileMiss[key]) return res(null);
+    const idx = window.CONTOUR_INDEX;
+    if (!idx || !idx.tiles.some(t => t.x === x && t.y === y)) { contourTileMiss[key] = 1; return res(null); }
+    // フォルダ参照なら contours/tile_X_Y.js、平坦化なら tile_X_Y.js
+    const paths = window.__contourFlat ? [`tile_${x}_${y}.js`] : [`contours/tile_${x}_${y}.js`, `tile_${x}_${y}.js`];
+    let pi = 0;
+    const tryLoad = () => {
+      if (pi >= paths.length) { contourTileMiss[key] = 1; return res(null); }
+      const s = document.createElement('script');
+      s.src = paths[pi++];
+      s.onload = () => res(window.CONTOUR_TILES[key] || (pi < paths.length ? tryLoad() : null));
+      s.onerror = () => tryLoad();
+      document.head.appendChild(s);
+    };
+    tryLoad();
+  });
+}
+
+/* 深度→色(浅=明るい水色、深=濃紺) */
+function depthColor(d) {
+  const stops = [[20, '#bae6fd'], [50, '#7dd3fc'], [100, '#38bdf8'], [200, '#0284c7'], [500, '#1d4ed8'], [1000, '#312e81'], [9000, '#1e1b4b']];
+  for (const [lim, c] of stops) if (d <= lim) return c;
+  return '#1e1b4b';
+}
+
+/* 等深線グループを取得。ローカル(J-EGG500)優先、なければ海しるAPI。どちらも無ければnull */
+async function getContourGroups(bbox) {
+  if (window.CONTOUR_INDEX) {
+    const groups = {};
+    const [w, s, e, n] = bbox;
+    for (let x = Math.floor(w); x <= Math.floor(e); x++) {
+      for (let y = Math.floor(s); y <= Math.floor(n); y++) {
+        const t = await loadContourTile(x, y);
+        if (!t) continue;
+        for (const [lv, lines] of Object.entries(t.levels)) {
+          (groups[lv] = groups[lv] || []).push(...clipLines(lines, bbox));
+        }
+      }
+    }
+    return Object.entries(groups)
+      .map(([lv, lines]) => ({ depth: +lv, color: depthColor(+lv), lines, labelAlways: (+lv) % 50 === 0 }))
+      .filter(g => g.lines.length)
+      .sort((a, b) => a.depth - b.depth);
+  }
+  if (!getMsilKey()) return null;
+  const out = [];
+  for (const def of MSIL_LAYERS) {
+    out.push({ depth: def.depth, color: def.color, lines: clipLines(await fetchMsilLayer(def.layer, bbox), bbox), labelAlways: true });
+  }
+  return out.filter(g => g.lines.length);
+}
+
+const contourAttr = () => window.CONTOUR_INDEX ? '等深線: J-EGG500/100m' : MSIL_ATTR;
+
+/* ---- 地図タブ用オーバーレイ ---- */
+let msilGroup = null, msilLoadedBbox = null, msilLoading = false;
+
+async function refreshMsilContours() {
+  if (!map || typeof L === 'undefined' || msilLoading) return;
+  if (!window.CONTOUR_INDEX && !getMsilKey()) return; // 等深線ソースなし
+  const b = map.getBounds();
+  const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
+  if (e - w > 3) return; // 広域表示ではデータ過大のため読み込まない
+  if (msilLoadedBbox &&
+      w >= msilLoadedBbox[0] && s >= msilLoadedBbox[1] &&
+      e <= msilLoadedBbox[2] && n <= msilLoadedBbox[3]) return; // 読込済み範囲内
+  const bbox = [w - (e - w), s - (n - s), e + (e - w), n + (n - s)]; // 周囲に1画面分の余裕
+  msilLoading = true;
+  try {
+    const groups = await getContourGroups(bbox);
+    if (groups) {
+      if (msilGroup) msilGroup.remove();
+      msilGroup = L.layerGroup();
+      // ラベルを付ける深度(主要線=index contour)を絞る。深いほど間隔を広げる
+      const maxDepth = Math.max(...groups.map(g => g.depth));
+      const labelStepM = maxDepth > 1500 ? 500 : (maxDepth > 600 ? 200 : 100);
+      const placed = []; // 既配置ラベルのピクセル位置(重なり回避)
+      const tooClose = (pt) => placed.some(p => Math.abs(p.x - pt.x) < 46 && Math.abs(p.y - pt.y) < 16);
+      let first = true;
+      for (const g of groups) {
+        const isIndex = g.depth % labelStepM === 0; // ラベルを出す主要線か
+        for (const seg of g.lines) {
+          L.polyline(seg.map(c => [c[1], c[0]]), {
+            color: g.color, weight: isIndex ? 1.8 : 0.9, opacity: isIndex ? 0.95 : 0.7,
+            attribution: first ? contourAttr() : undefined,
+          }).bindTooltip(`水深${g.depth}m`, { sticky: true }).addTo(msilGroup);
+          first = false;
+          // 主要線に、画面内かつ重ならない位置へラベル(短い線でも表示)
+          if (isIndex && seg.length >= 3) {
+            const c = seg[Math.floor(seg.length / 2)];
+            const pt = map.latLngToContainerPoint([c[1], c[0]]);
+            const sz = map.getSize();
+            const onScreen = pt.x > 4 && pt.y > 4 && pt.x < sz.x - 4 && pt.y < sz.y - 4;
+            if (onScreen && !tooClose(pt)) {
+              placed.push(pt);
+              L.marker([c[1], c[0]], {
+                interactive: false,
+                icon: L.divIcon({ className: 'depth-label', html: g.depth + 'm', iconSize: [44, 14], iconAnchor: [22, 7] }),
+              }).addTo(msilGroup);
+            }
+          }
+        }
+      }
+      msilGroup.addTo(map);
+      msilLoadedBbox = bbox;
+    }
+  } catch (err) {
+    console.warn(err);
+    toast(err.message);
+  }
+  msilLoading = false;
+}
+
+/* ========== 調査マップ ========== */
+let map = null, mapLayer = null, mapBoundsById = {};
+// 地図の期間フィルタ。mode: 'all' | 'month'(month=YYYY-MM) | 'range'(from/to=YYYY-MM-DD)
+let mapFilter = { mode: 'all', month: '', from: '', to: '' };
+
+function recordInMapFilter(r) {
+  const d = r.values.date || '';
+  const f = mapFilter;
+  if (f.mode === 'all') return true;
+  if (f.mode === 'month') return d.startsWith(f.month);
+  if (f.mode === 'range') {
+    if (!d) return false;
+    if (f.from && d < f.from) return false;
+    if (f.to && d > f.to) return false;
+    return true;
+  }
+  return true;
+}
+function filteredMapRecords() { return getRecords().filter(recordInMapFilter); }
+function mapFilterLabel() {
+  const f = mapFilter;
+  if (f.mode === 'all') return 'すべての期間';
+  if (f.mode === 'month') return f.month.replace('-', '年') + '月';
+  if (f.mode === 'range') return `${f.from || '最初'} 〜 ${f.to || '最新'}`;
+  return '';
+}
+function onMapFilterMode(val) {
+  if (val === 'all') mapFilter.mode = 'all';
+  else if (val === 'range') mapFilter.mode = 'range';
+  else { mapFilter.mode = 'month'; mapFilter.month = val; }
+  renderMapTab();
+}
+
+function renderMapTab(focusId) {
+  if (typeof L === 'undefined') {
+    document.getElementById('map-note').textContent = '地図ライブラリを読み込めませんでした。インターネット接続時にページを再読み込みしてください。';
+    return;
+  }
+  if (!map) {
+    map = L.map('map-canvas').setView([35.0, 137.0], 5);
+    // 海底地形(等深線つき)を既定に、標準地図(OSM)は切替で利用可能
+    const oceanLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
+      { attribution: 'Esri Ocean Basemap (GEBCO, NOAA ほか)', maxNativeZoom: 13, maxZoom: 19 }
+    );
+    const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors', maxZoom: 19,
+    });
+    // 既定は標準地図(OSM)。海底の陰影は「海底地形」に切替で利用可(深海で
+    // 「Map data not yet available」が出るため既定にはしない)。等深線は常時オーバーレイ。
+    osmLayer.addTo(map);
+    L.control.layers({ '標準地図(OSM)': osmLayer, '海底地形(陰影)': oceanLayer }).addTo(map);
+    L.control.scale({ imperial: false, maxWidth: 150 }).addTo(map); // 縮尺
+    // 現在地ボタン(タップで現在地へ移動・方位表示)
+    const LocateBtn = L.Control.extend({
+      options: { position: 'topleft' },
+      onAdd: function () {
+        const b = L.DomUtil.create('a', 'leaflet-bar leaflet-control locate-btn');
+        b.href = '#'; b.title = '現在地'; b.innerHTML = '📍';
+        L.DomEvent.on(b, 'click', L.DomEvent.stop).on(b, 'click', locateMe);
+        return b;
+      },
+    });
+    map.addControl(new LocateBtn());
+    map.on('moveend', refreshMsilContours);
+    map.on('zoomend', () => {
+      msilLoadedBbox = null; // 拡大/縮小のたびに等深線とラベルを現在の表示に合わせ再配置
+      refreshMsilContours();
+    });
+  }
+  if (mapLayer) mapLayer.remove();
+  mapLayer = L.layerGroup().addTo(map);
+  mapBoundsById = {};
+  const allPts = [];
+
+  // 期間フィルタの選択肢(すべて / 期間指定 / 各月)を記録の日付から生成
+  const sel = document.getElementById('map-filter');
+  if (sel) {
+    const months = [...new Set(getRecords().map(r => (r.values.date || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+    sel.innerHTML = '<option value="all">すべての期間</option><option value="range">期間を指定…</option>' +
+      (months.length ? '<optgroup label="月で絞り込み">' + months.map(m => `<option value="${m}">${m.replace('-', '年')}月</option>`).join('') + '</optgroup>' : '');
+    sel.value = mapFilter.mode === 'month' ? mapFilter.month : mapFilter.mode;
+    const rangeEl = document.getElementById('map-range');
+    if (rangeEl) rangeEl.style.display = mapFilter.mode === 'range' ? 'inline-flex' : 'none';
+    const fromEl = document.getElementById('map-from'), toEl = document.getElementById('map-to');
+    if (fromEl) fromEl.value = mapFilter.from || '';
+    if (toEl) toEl.value = mapFilter.to || '';
+  }
+  const shownRecs = filteredMapRecords();
+
+  for (const rec of shownRecs) {
+    const v = rec.values;
+    const track = v.gpsLog ? JSON.parse(v.gpsLog) : [];
+    const recPts = [];
+
+    const recTitle = v.title || `${v.date || ''} ${v.time || ''}`.trim() || '無題';
+    // 航跡(区間ごとに実線。切れ目はつながない)
+    const segs = gpsSegments(track);
+    const realPts = gpsPoints(track);
+    for (const seg of segs) {
+      if (seg.length > 1) L.polyline(seg.map(p => [p.lat, p.lng]), { color: '#0284c7', weight: 3, opacity: .8 })
+        .bindTooltip(esc(recTitle), { sticky: true }).addTo(mapLayer);
+    }
+    realPts.forEach(p => recPts.push([p.lat, p.lng]));
+
+    // 調査地点ピン(開始GPS優先、なければ航跡先頭)
+    const anchor = parseGps(v.gpsStart) || (realPts.length ? [realPts[0].lat, realPts[0].lng] : null) || parseGps(v.gpsEnd);
+    if (anchor) {
+      recPts.push(anchor);
+      const place = [v.seaArea, v.location].filter(Boolean).join(' ');
+      L.marker(anchor).addTo(mapLayer)
+        .bindTooltip(esc(recTitle), { permanent: true, direction: 'top', className: 'track-label', offset: [0, -8] })
+        .bindPopup(
+          `<b>${esc(recTitle)}</b><br>${esc(`${v.date || ''} ${v.time || ''}`.trim())}<br>${esc(place)}${v.boat ? '<br>🚢 ' + esc(v.boat) : ''}` +
+          `<br><a href="#" onclick="openDetail('${rec.id}');return false;">📋 詳細を開く</a>`
+        );
+    }
+    const endPt = parseGps(v.gpsEnd);
+    if (endPt && realPts.length === 0 && anchor) recPts.push(endPt);
+
+    // 観察ログの推定地点(時刻照合)
+    const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+    for (const e of log) {
+      const loc = obsLocation(rec, e);
+      if (!loc) continue;
+      recPts.push(loc);
+      const env = [e.depth ? `水深${esc(e.depth)}m` : '', e.temp ? `水温${esc(e.temp)}℃` : ''].filter(Boolean).join(' ');
+      L.circleMarker(loc, { radius: 7, color: '#b45309', fillColor: '#f59e0b', fillOpacity: .85, weight: 2 })
+        .addTo(mapLayer)
+        .bindPopup(`<b>⏱ ${esc(e.time || '')}</b> ${esc(v.date || '')}<br>${esc(e.remarks || '(備考なし)')}${env ? '<br>' + env : ''}`);
+    }
+
+    if (recPts.length) {
+      mapBoundsById[rec.id] = recPts;
+      allPts.push(...recPts);
+    }
+  }
+
+  drawLiveTrack(); // 記録中の航跡(リアルタイム)
+
+  const target = (focusId && mapBoundsById[focusId]) || (allPts.length ? allPts : null);
+  setTimeout(() => {
+    map.invalidateSize();
+    if (target) map.fitBounds(target, { padding: [40, 40], maxZoom: 16 });
+    refreshMsilContours();
+  }, 60);
+}
+
+/* 記録中(入力中)のGPSログを赤い破線でリアルタイム表示 */
+let liveLayer = null, liveTimer = null;
+
+function drawLiveTrack() {
+  if (!map || typeof L === 'undefined') return;
+  if (liveLayer) { liveLayer.remove(); liveLayer = null; }
+  // 記録中はセッションの点を、そうでなければ入力中の値を使う
+  const pts = (gpsSession && gpsWatchId != null) ? gpsSession.points
+            : (entryValues.gpsLog ? JSON.parse(entryValues.gpsLog) : []);
+  const real = gpsPoints(pts);
+  if (!real.length) return;
+  liveLayer = L.layerGroup();
+  const name = '🔴 記録中' + (entryValues.title ? ': ' + entryValues.title : '');
+  for (const seg of gpsSegments(pts)) {
+    if (seg.length > 1) L.polyline(seg.map(p => [p.lat, p.lng]), { color: '#dc2626', weight: 4, dashArray: '7 7', opacity: .9 })
+      .bindTooltip(esc(name), { sticky: true }).addTo(liveLayer);
+  }
+  const last = real[real.length - 1];
+  L.circleMarker([last.lat, last.lng], { radius: 8, color: '#ffffff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 })
+    .bindTooltip(`現在地 (${esc(last.t)})`, { direction: 'top' }).addTo(liveLayer);
+  liveLayer.addTo(map);
+}
+
+function startLiveTimer() {
+  stopLiveTimer();
+  liveTimer = setInterval(() => {
+    if (gpsWatchId != null) drawLiveTrack(); // GPSログ記録中のみ更新
+  }, 5000);
+}
+function stopLiveTimer() {
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+}
+
+/* 現在地マーカー(方位つき)と移動 */
+let locMarker = null, locHeading = null, headingListening = false;
+function locMarkerIcon() {
+  const rot = (locHeading != null) ? locHeading : 0;
+  const arrow = (locHeading != null)
+    ? `<div style="position:absolute;left:50%;top:50%;width:0;height:0;transform:translate(-50%,-50%) rotate(${rot}deg);">
+         <div style="position:absolute;left:-6px;top:-20px;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:14px solid #2563eb;"></div>
+       </div>` : '';
+  return L.divIcon({ className: 'loc-marker', html:
+    `<div style="position:relative;width:20px;height:20px;">
+       ${arrow}
+       <div style="position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#2563eb;border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.4);"></div>
+     </div>`, iconSize: [20, 20], iconAnchor: [10, 10] });
+}
+function updateLocMarker(lat, lng) {
+  if (!map) return;
+  if (!locMarker) locMarker = L.marker([lat, lng], { icon: locMarkerIcon(), interactive: false, zIndexOffset: 1000 }).addTo(map);
+  else { locMarker.setLatLng([lat, lng]); locMarker.setIcon(locMarkerIcon()); }
+}
+function startHeading() {
+  if (headingListening) return;
+  const onOri = ev => {
+    let h = null;
+    if (ev.webkitCompassHeading != null) h = ev.webkitCompassHeading;      // iOS
+    else if (ev.alpha != null) h = 360 - ev.alpha;                          // その他
+    if (h != null) { locHeading = h; if (locMarker) locMarker.setIcon(locMarkerIcon()); }
+  };
+  const attach = () => { window.addEventListener('deviceorientation', onOri, true); headingListening = true; };
+  // iOS13+ は許可が必要(ボタン操作から呼ぶ)
+  if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
+    DeviceOrientationEvent.requestPermission().then(s => { if (s === 'granted') attach(); }).catch(() => {});
+  } else attach();
+}
+function locateMe() {
+  if (!navigator.geolocation) { toast('位置情報を取得できません'); return; }
+  startHeading();
+  toast('現在地を取得中…');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const { latitude, longitude } = pos.coords;
+      updateLocMarker(latitude, longitude);
+      map.setView([latitude, longitude], Math.max(map.getZoom(), 13));
+    },
+    err => toast('現在地を取得できません: ' + err.message),
+    { enableHighAccuracy: true, timeout: 15000 }
+  );
+}
+
+function showMapFor(id) {
+  document.getElementById('detail-dialog').close();
+  showTab('map');
+  renderMapTab(id);
+}
+
+/* ===== 航跡を重ねて1枚の地図画像に出力 ===== */
+const TRACK_PALETTE = ['#dc2626', '#0284c7', '#059669', '#7c3aed', '#d97706', '#db2777', '#0891b2', '#65a30d'];
+
+function setAllTrackChk(on) { document.querySelectorAll('.trk-chk').forEach(c => c.checked = on); }
+
+function openTrackExport() {
+  // 現在の地図の絞り込み(期間)の中から、航跡のある記録を選べるようにする
+  const recs = filteredMapRecords().filter(r => r.values.gpsLog && (gpsPoints(JSON.parse(r.values.gpsLog)).length > 1 || parseGps(r.values.gpsStart)));
+  const note = document.getElementById('track-export-note');
+  if (note) note.textContent = `現在の絞り込み「${mapFilterLabel()}」の中から、重ねたい調査を選んで1枚の地図画像として出力します。`;
+  const list = document.getElementById('track-export-list');
+  if (!recs.length) {
+    list.innerHTML = '<p class="note">この期間に航跡(GPSログ)のある記録がありません。期間を広げてください。</p>';
+  } else {
+    list.innerHTML = recs.map(r => {
+      const v = r.values;
+      const title = v.title || `${v.date || ''} ${v.time || ''}`.trim() || '無題';
+      return `<label class="field-list-item" style="cursor:pointer">
+        <span><input type="checkbox" class="trk-chk" value="${r.id}" checked> ${esc(title)}</span>
+        <span class="t">${esc(v.date || '')}</span></label>`;
+    }).join('');
+  }
+  document.getElementById('track-export-dialog').showModal();
+}
+
+async function runTrackExport(fmt) {
+  const ids = [...document.querySelectorAll('.trk-chk:checked')].map(c => c.value);
+  if (!ids.length) { toast('少なくとも1件選んでください'); return; }
+  document.getElementById('track-export-dialog').close();
+  const recs = getRecords().filter(r => ids.includes(r.id));
+  if (fmt === 'geojson') { exportTracksGeoJSON(recs); return; }
+  toast('地図を作成中…');
+  try { await exportTracksImage(recs); } catch (e) { alert('出力に失敗しました: ' + e.message); }
+}
+
+/* 選択した航跡・観察地点をGeoJSON(QGIS等で読み込み可)で出力 */
+function exportTracksGeoJSON(records) {
+  const features = [];
+  for (const r of records) {
+    const v = r.values;
+    const title = v.title || `${v.date || ''} ${v.time || ''}`.trim() || '無題';
+    const track = v.gpsLog ? JSON.parse(v.gpsLog) : [];
+    const segs = gpsSegments(track).filter(s => s.length > 1).map(s => s.map(p => [p.lng, p.lat]));
+    if (segs.length) {
+      features.push({
+        type: 'Feature',
+        properties: { id: r.id, title, date: v.date || '', boat: v.boat || '', crew: v.crew || '', type: '航跡', segments: segs.length },
+        geometry: segs.length === 1
+          ? { type: 'LineString', coordinates: segs[0] }
+          : { type: 'MultiLineString', coordinates: segs },
+      });
+    }
+    // 開始・終了点
+    const sPt = parseGps(v.gpsStart), ePt = parseGps(v.gpsEnd);
+    if (sPt) features.push({ type: 'Feature', properties: { title, type: '開始' }, geometry: { type: 'Point', coordinates: [sPt[1], sPt[0]] } });
+    if (ePt) features.push({ type: 'Feature', properties: { title, type: '終了' }, geometry: { type: 'Point', coordinates: [ePt[1], ePt[0]] } });
+    // 観察地点(時刻照合の推定位置)
+    const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+    log.forEach((e, i) => {
+      const loc = obsLocation(r, e);
+      if (!loc) return;
+      features.push({
+        type: 'Feature',
+        properties: { title, type: '観察', no: i + 1, time: e.time || '', depth: e.depth || '', temp: e.temp || '', remarks: e.remarks || '' },
+        geometry: { type: 'Point', coordinates: [loc[1], loc[0]] },
+      });
+    });
+  }
+  if (!features.length) { toast('出力できる航跡・地点がありません'); return; }
+  const fc = { type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } }, features };
+  const blob = new Blob([JSON.stringify(fc)], { type: 'application/geo+json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `航跡_${todayStr()}_${records.length}件.geojson`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(`${features.length}個の地物をGeoJSONで出力しました`);
+}
+
+async function exportTracksImage(records) {
+  // 全航跡の点を集めて範囲を決める
+  const tracksData = records.map(r => {
+    const t = r.values.gpsLog ? JSON.parse(r.values.gpsLog) : [];
+    let segs = gpsSegments(t).map(seg => seg.map(p => [p.lng, p.lat]));
+    if (!segs.length) { const s = parseGps(r.values.gpsStart); if (s) segs = [[[s[1], s[0]]]]; }
+    const v = r.values;
+    return { segs, pts: segs.flat(), title: v.title || `${v.date || ''} ${v.time || ''}`.trim() || '無題' };
+  }).filter(t => t.pts.length);
+  if (!tracksData.length) { toast('航跡がありません'); return; }
+
+  const allLng = tracksData.flatMap(t => t.pts.map(p => p[0]));
+  const allLat = tracksData.flatMap(t => t.pts.map(p => p[1]));
+  let minLng = Math.min(...allLng), maxLng = Math.max(...allLng);
+  let minLat = Math.min(...allLat), maxLat = Math.max(...allLat);
+  const mLa = Math.max((maxLat - minLat) * 0.12, 0.004), mLo = Math.max((maxLng - minLng) * 0.12, 0.004);
+  minLat -= mLa; maxLat += mLa; minLng -= mLo; maxLng += mLo;
+
+  const W = 1200, H = 800;
+  const xw = lng => (lng + 180) / 360;
+  const yw = lat => { const s = Math.sin(lat * Math.PI / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
+  let z = 17;
+  while (z > 3) {
+    const w = (xw(maxLng) - xw(minLng)) * 256 * Math.pow(2, z);
+    const h = (yw(minLat) - yw(maxLat)) * 256 * Math.pow(2, z);
+    if (w <= W - 40 && h <= H - 40) break;
+    z--;
+  }
+  const world = 256 * Math.pow(2, z);
+  const cx = (xw(minLng) + xw(maxLng)) / 2 * world, cy = (yw(minLat) + yw(maxLat)) / 2 * world;
+  const X = lng => W / 2 + xw(lng) * world - cx, Y = lat => H / 2 + yw(lat) * world - cy;
+
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#aad3df'; ctx.fillRect(0, 0, W, H);
+
+  const loadImg = url => new Promise(res => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    const to = setTimeout(() => res(null), 8000);
+    im.onload = () => { clearTimeout(to); res(im); }; im.onerror = () => { clearTimeout(to); res(null); };
+    im.src = url;
+  });
+  const ox = cx - W / 2, oy = cy - H / 2, nB = Math.pow(2, z);
+  const jobs = [];
+  for (let tx = Math.floor(ox / 256); tx <= Math.floor((cx + W / 2) / 256); tx++)
+    for (let ty = Math.max(0, Math.floor(oy / 256)); ty <= Math.min(nB - 1, Math.floor((cy + H / 2) / 256)); ty++)
+      jobs.push({ tx, ty, wx: ((tx % nB) + nB) % nB });
+  const imgs = await Promise.all(jobs.map(t => loadImg(`https://tile.openstreetmap.org/${z}/${t.wx}/${t.ty}.png`)));
+  jobs.forEach((t, i) => { if (imgs[i]) ctx.drawImage(imgs[i], t.tx * 256 - ox, t.ty * 256 - oy); });
+
+  // 等深線
+  let contourUsed = false;
+  try {
+    const groups = await getContourGroups([minLng, minLat, maxLng, maxLat]);
+    const maxD = Math.max(0, ...(groups || []).map(g => g.depth));
+    const stepM = maxD > 1500 ? 500 : (maxD > 600 ? 200 : 100);
+    const placed = [];
+    for (const g of (groups || [])) {
+      const isIndex = g.depth % stepM === 0;
+      ctx.strokeStyle = g.color; ctx.lineWidth = isIndex ? 1.6 : 0.8;
+      for (const seg of g.lines) {
+        ctx.beginPath(); seg.forEach((c, i) => i === 0 ? ctx.moveTo(X(c[0]), Y(c[1])) : ctx.lineTo(X(c[0]), Y(c[1]))); ctx.stroke();
+        if (isIndex && seg.length >= 2) {
+          const m = seg[Math.floor(seg.length / 2)], lx = X(m[0]), ly = Y(m[1]);
+          if (lx > 20 && lx < W - 20 && ly > 14 && ly < H - 20 && placed.every(p => Math.abs(p.x - lx) > 70 || Math.abs(p.y - ly) > 18)) {
+            placed.push({ x: lx, y: ly });
+            ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#fff';
+            ctx.strokeText(g.depth + 'm', lx, ly - 4); ctx.fillStyle = g.color; ctx.fillText(g.depth + 'm', lx, ly - 4);
+          }
+        }
+      }
+      if (g.lines.length) contourUsed = true;
+    }
+  } catch (e) { /* skip */ }
+
+  // 各航跡を色分けで描画
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round'; // 角を丸めて白い針状スパイクを防ぐ
+  tracksData.forEach((t, i) => {
+    const col = TRACK_PALETTE[i % TRACK_PALETTE.length];
+    // 区間ごとに実線描画(切れ目はつながない)
+    for (const seg of t.segs) {
+      if (seg.length < 2) continue;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.beginPath();
+      seg.forEach((p, j) => j === 0 ? ctx.moveTo(X(p[0]), Y(p[1])) : ctx.lineTo(X(p[0]), Y(p[1]))); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
+      seg.forEach((p, j) => j === 0 ? ctx.moveTo(X(p[0]), Y(p[1])) : ctx.lineTo(X(p[0]), Y(p[1]))); ctx.stroke();
+    }
+    const s = t.pts[0], e = t.pts[t.pts.length - 1];
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(s[0]), Y(s[1]), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillRect(X(e[0]) - 6, Y(e[1]) - 6, 12, 12); ctx.strokeRect(X(e[0]) - 6, Y(e[1]) - 6, 12, 12);
+  });
+
+  // 凡例
+  ctx.textAlign = 'left';
+  const lh = 20, lw = 220, lx0 = 12, ly0 = 12;
+  ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(lx0, ly0, lw, tracksData.length * lh + 10);
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1; ctx.strokeRect(lx0, ly0, lw, tracksData.length * lh + 10);
+  tracksData.forEach((t, i) => {
+    const col = TRACK_PALETTE[i % TRACK_PALETTE.length], y = ly0 + 8 + i * lh + 8;
+    ctx.fillStyle = col; ctx.fillRect(lx0 + 8, y - 8, 12, 12);
+    ctx.fillStyle = '#0f172a'; ctx.font = '12px sans-serif';
+    const name = t.title.length > 22 ? t.title.slice(0, 21) + '…' : t.title;
+    ctx.fillText(name, lx0 + 26, y + 2);
+  });
+
+  // スケール・方位・出典
+  const midLat = (minLat + maxLat) / 2;
+  const mPerPx = 156543.03392 * Math.cos(midLat * Math.PI / 180) / Math.pow(2, z);
+  const nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(n => n >= mPerPx * 150) || 100000;
+  const barPx = nice / mPerPx, bx = 14, by = H - 18;
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx, by - 5); ctx.lineTo(bx, by + 5); ctx.moveTo(bx + barPx, by - 5); ctx.lineTo(bx + barPx, by + 5); ctx.stroke();
+  ctx.font = 'bold 13px sans-serif'; ctx.fillStyle = '#0f172a'; ctx.textAlign = 'left';
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff';
+  const sl = nice >= 1000 ? (nice / 1000) + ' km' : nice + ' m';
+  ctx.strokeText(sl, bx + barPx + 8, by + 4); ctx.fillText(sl, bx + barPx + 8, by + 4);
+  const attr = '背景: © OpenStreetMap contributors' + (contourUsed ? ' / ' + contourAttr() : '');
+  ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+  const tw = ctx.measureText(attr).width;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(W - tw - 16, H - 24, tw + 12, 18);
+  ctx.fillStyle = '#334155'; ctx.fillText(attr, W - 10, H - 11);
+
+  // ダウンロード
+  cv.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `航跡図_${todayStr()}_${records.length}件.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast(`${records.length}件の航跡を出力しました`);
+  }, 'image/png');
+}
+
+/* ========== 日報出力(1調査を見やすい様式でExcel化) ========== */
+function exportReport() {
+  if (typeof ExcelJS !== 'undefined') {
+    exportReportWithMap().catch(err => alert('日報出力に失敗しました: ' + err.message));
+  } else {
+    exportReportBasic(); // オフライン等でExcelJS未読込なら航跡図なしで出力
+  }
+}
+
+/* 航跡図: 等深線つき海底地形図(Esri Ocean Basemap)を背景に敷いたPNGを生成。
+ * タイル取得に失敗(オフライン等)した場合は白地図版にフォールバック */
+async function renderTrackImage(rec) {
+  const v = rec.values;
+  const track = v.gpsLog ? JSON.parse(v.gpsLog) : [];
+  const segs = gpsSegments(track);
+  const pts = gpsPoints(track).map(p => ({ lat: p.lat, lng: p.lng }));
+  const sPt = parseGps(v.gpsStart), ePt = parseGps(v.gpsEnd);
+  if (!pts.length) {
+    if (sPt) pts.push({ lat: sPt[0], lng: sPt[1] });
+    if (ePt) pts.push({ lat: ePt[0], lng: ePt[1] });
+  }
+  if (!pts.length) return null;
+
+  const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+  const obsPts = [];
+  log.forEach((e, i) => {
+    const loc = obsLocation(rec, e);
+    if (loc) obsPts.push({ lat: loc[0], lng: loc[1], no: i + 1 });
+  });
+
+  const all = pts.concat(obsPts);
+  let minLat = Math.min(...all.map(p => p.lat)), maxLat = Math.max(...all.map(p => p.lat));
+  let minLng = Math.min(...all.map(p => p.lng)), maxLng = Math.max(...all.map(p => p.lng));
+  const mLat = Math.max((maxLat - minLat) * 0.15, 0.001);
+  const mLng = Math.max((maxLng - minLng) * 0.15, 0.001);
+  minLat -= mLat; maxLat += mLat; minLng -= mLng; maxLng += mLng;
+  // 航跡がフレームいっぱいに写るよう、最低表示は約0.8kmに抑える(番号の重なり対策)。
+  // 極端に狭い潜航のときだけこの下限が効く。
+  const MIN_SPAN = 0.008;
+  const cLa = (minLat + maxLat) / 2, cLo = (minLng + maxLng) / 2;
+  if (maxLat - minLat < MIN_SPAN) { minLat = cLa - MIN_SPAN / 2; maxLat = cLa + MIN_SPAN / 2; }
+  if (maxLng - minLng < MIN_SPAN) { minLng = cLo - MIN_SPAN / 2; maxLng = cLo + MIN_SPAN / 2; }
+
+  // Webメルカトル座標系(タイルと同じ投影)
+  const W = 1000, H = 640;
+  const xw = lng => (lng + 180) / 360;
+  const yw = lat => { const s = Math.sin(lat * Math.PI / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
+  let z = 17;
+  while (z > 3) {
+    const w = (xw(maxLng) - xw(minLng)) * 256 * Math.pow(2, z);
+    const h = (yw(minLat) - yw(maxLat)) * 256 * Math.pow(2, z);
+    if (w <= W - 40 && h <= H - 40) break;
+    z--;
+  }
+  const world = 256 * Math.pow(2, z);
+  const cx = (xw(minLng) + xw(maxLng)) / 2 * world;
+  const cy = (yw(minLat) + yw(maxLat)) / 2 * world;
+  const X = lng => W / 2 + xw(lng) * world - cx;
+  const Y = lat => H / 2 + yw(lat) * world - cy;
+
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#dbeafe'; ctx.fillRect(0, 0, W, H);
+
+  // タイル読込(失敗タイルは無視)
+  const loadImg = url => new Promise(res => {
+    const im = new Image();
+    im.crossOrigin = 'anonymous';
+    const to = setTimeout(() => res(null), 8000);
+    im.onload = () => { clearTimeout(to); res(im); };
+    im.onerror = () => { clearTimeout(to); res(null); };
+    im.src = url;
+  });
+  // 背景: OpenStreetMap(海は無地の水色。深海で「Map data not yet available」が出ないため)
+  const ox = cx - W / 2, oy = cy - H / 2;
+  const nB = Math.pow(2, z);
+  const jobs = [];
+  for (let tx = Math.floor(ox / 256); tx <= Math.floor((cx + W / 2) / 256); tx++) {
+    for (let ty = Math.max(0, Math.floor(oy / 256)); ty <= Math.min(nB - 1, Math.floor((cy + H / 2) / 256)); ty++) {
+      jobs.push({ tx, ty, wx: ((tx % nB) + nB) % nB });
+    }
+  }
+  const baseImgs = await Promise.all(jobs.map(t =>
+    loadImg(`https://tile.openstreetmap.org/${z}/${t.wx}/${t.ty}.png`)));
+  let ok = 0;
+  ctx.imageSmoothingEnabled = true;
+  jobs.forEach((t, i) => {
+    if (baseImgs[i]) { ctx.drawImage(baseImgs[i], t.tx * 256 - ox, t.ty * 256 - oy); ok++; }
+  });
+  if (ok === 0) return renderTrackImagePlain(rec); // 全滅(オフライン等)→白地図版
+
+  // 等深線(ローカルJ-EGG500優先、なければ海しるAPI)。失敗してもスキップして続行
+  let msilUsed = false;
+  try {
+    const cbox = [minLng, minLat, maxLng, maxLat];
+    const groups = await getContourGroups(cbox);
+    // ラベルを出す主要深度(index contour)を絞り、重ならないように配置
+    const maxD = Math.max(0, ...(groups || []).map(g => g.depth));
+    const stepM = maxD > 1500 ? 500 : (maxD > 600 ? 200 : 100);
+    const placedL = [];
+    const farEnough = (x, y) => placedL.every(p => Math.abs(p.x - x) > 60 || Math.abs(p.y - y) > 18);
+    for (const g of (groups || [])) {
+      const isIndex = g.depth % stepM === 0;
+      ctx.strokeStyle = g.color;
+      ctx.lineWidth = isIndex ? 1.8 : 0.9;
+      for (const seg of g.lines) {
+        ctx.beginPath();
+        seg.forEach((c, i) => i === 0 ? ctx.moveTo(X(c[0]), Y(c[1])) : ctx.lineTo(X(c[0]), Y(c[1])));
+        ctx.stroke();
+        // 主要深度の線に、画面内かつ重ならない位置へラベル(短い線でも表示)
+        if (isIndex && seg.length >= 2) {
+          const m = seg[Math.floor(seg.length / 2)];
+          const lx = X(m[0]), ly = Y(m[1]);
+          if (lx > 20 && lx < W - 20 && ly > 14 && ly < H - 20 && farEnough(lx, ly)) {
+            placedL.push({ x: lx, y: ly });
+            ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+            ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff';
+            ctx.strokeText(g.depth + 'm', lx, ly - 4);
+            ctx.fillStyle = g.color;
+            ctx.fillText(g.depth + 'm', lx, ly - 4);
+            ctx.strokeStyle = g.color; ctx.lineWidth = isIndex ? 1.8 : 0.9;
+          }
+        }
+      }
+      if (g.lines.length) msilUsed = true;
+    }
+  } catch (e) { console.warn('等深線をスキップ:', e.message); }
+
+  // 白フチつき文字ヘルパー
+  const halo = (text, x, y, align, font) => {
+    ctx.font = font || 'bold 13px sans-serif'; ctx.textAlign = align;
+    ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeText(text, x, y);
+    ctx.fillStyle = '#0f172a'; ctx.fillText(text, x, y);
+  };
+
+  // 緯経線(薄く)と目盛
+  for (let i = 1; i < 4; i++) {
+    const lat = minLat + (maxLat - minLat) * i / 4;
+    const lng = minLng + (maxLng - minLng) * i / 4;
+    ctx.strokeStyle = 'rgba(15,23,42,0.18)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, Y(lat)); ctx.lineTo(W, Y(lat)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(lng), 0); ctx.lineTo(X(lng), H); ctx.stroke();
+    halo(lat.toFixed(4), 6, Y(lat) - 4, 'left');
+    halo(lng.toFixed(4), X(lng), H - 26, 'center');
+  }
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.5; ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+
+  // 航跡(区間ごとに実線。切れ目はつながない)
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round'; // 角を丸めて白い針状スパイクを防ぐ
+  for (const seg of segs) {
+    if (seg.length < 2) continue;
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.beginPath();
+    seg.forEach((p, i) => i === 0 ? ctx.moveTo(X(p.lng), Y(p.lat)) : ctx.lineTo(X(p.lng), Y(p.lat)));
+    ctx.stroke();
+    ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 3; ctx.beginPath();
+    seg.forEach((p, i) => i === 0 ? ctx.moveTo(X(p.lng), Y(p.lat)) : ctx.lineTo(X(p.lng), Y(p.lat)));
+    ctx.stroke();
+  }
+
+  // 開始・終了マーカー
+  const drawStart = (lat, lng) => {
+    ctx.fillStyle = '#059669'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(lng), Y(lat), 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    halo('開始', X(lng) + 12, Y(lat) + 5, 'left', 'bold 14px sans-serif');
+  };
+  const drawEnd = (lat, lng) => {
+    ctx.fillStyle = '#dc2626'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    ctx.fillRect(X(lng) - 7, Y(lat) - 7, 14, 14); ctx.strokeRect(X(lng) - 7, Y(lat) - 7, 14, 14);
+    halo('終了', X(lng) + 12, Y(lat) + 5, 'left', 'bold 14px sans-serif');
+  };
+  if (pts.length) {
+    drawStart(pts[0].lat, pts[0].lng);
+    drawEnd(pts[pts.length - 1].lat, pts[pts.length - 1].lng);
+  } else {
+    if (sPt) drawStart(sPt[0], sPt[1]);
+    if (ePt) drawEnd(ePt[0], ePt[1]);
+  }
+
+  // 観察地点(点は全て描画。番号は重なる場合は間引いて見やすく)
+  const numPlaced = [];
+  for (const o of obsPts) {
+    const px = X(o.lng), py = Y(o.lat);
+    ctx.fillStyle = '#f59e0b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (numPlaced.every(p => Math.hypot(p.x - px, p.y - py) > 15)) {
+      numPlaced.push({ x: px, y: py });
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(o.no), px, py + 4);
+    }
+  }
+
+  // スケールバー
+  const midLat = (minLat + maxLat) / 2;
+  const mPerPx = 156543.03392 * Math.cos(midLat * Math.PI / 180) / Math.pow(2, z);
+  const targetM = mPerPx * 150;
+  const nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(n => n >= targetM) || 100000;
+  const barPx = nice / mPerPx;
+  const bx = 14, by = H - 16;
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx, by - 5); ctx.lineTo(bx, by + 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx + barPx, by - 5); ctx.lineTo(bx + barPx, by + 5); ctx.stroke();
+  halo(nice >= 1000 ? (nice / 1000) + ' km' : nice + ' m', bx + barPx + 8, by + 4, 'left');
+
+  // 方位(N↑)
+  halo('N', W - 40, 38, 'center', 'bold 18px sans-serif');
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(W - 40, 60); ctx.lineTo(W - 40, 44); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W - 40, 44); ctx.lineTo(W - 45, 52); ctx.moveTo(W - 40, 44); ctx.lineTo(W - 35, 52); ctx.stroke();
+
+  // 出典表記(ライセンス上必須)
+  const attr = '背景: © OpenStreetMap contributors' + (msilUsed ? ' / ' + contourAttr() : '');
+  ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+  const tw = ctx.measureText(attr).width;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(W - tw - 16, H - 24, tw + 12, 18);
+  ctx.fillStyle = '#334155'; ctx.fillText(attr, W - 10, H - 11);
+
+  try {
+    return cv.toDataURL('image/png');
+  } catch (e) {
+    return renderTrackImagePlain(rec); // CORS汚染時のフォールバック
+  }
+}
+
+/* 航跡図(白地図版・オフライン時のフォールバック) */
+function renderTrackImagePlain(rec) {
+  const v = rec.values;
+  const track = v.gpsLog ? JSON.parse(v.gpsLog) : [];
+  const segs = gpsSegments(track);
+  const pts = gpsPoints(track).map(p => ({ lat: p.lat, lng: p.lng }));
+  const sPt = parseGps(v.gpsStart), ePt = parseGps(v.gpsEnd);
+  if (!pts.length) {
+    if (sPt) pts.push({ lat: sPt[0], lng: sPt[1] });
+    if (ePt) pts.push({ lat: ePt[0], lng: ePt[1] });
+  }
+  if (!pts.length) return null;
+
+  // 観察地点(時刻照合)
+  const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+  const obsPts = [];
+  log.forEach((e, i) => {
+    const loc = obsLocation(rec, e);
+    if (loc) obsPts.push({ lat: loc[0], lng: loc[1], no: i + 1 });
+  });
+
+  const all = pts.concat(obsPts);
+  let minLat = Math.min(...all.map(p => p.lat)), maxLat = Math.max(...all.map(p => p.lat));
+  let minLng = Math.min(...all.map(p => p.lng)), maxLng = Math.max(...all.map(p => p.lng));
+  if (maxLat - minLat < 0.0005) { minLat -= 0.0005; maxLat += 0.0005; }
+  if (maxLng - minLng < 0.0005) { minLng -= 0.0005; maxLng += 0.0005; }
+
+  const W = 1000, H = 640, PAD = 70;
+  const kx = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180); // 経度方向の距離補正
+  const spanX = (maxLng - minLng) * kx, spanY = maxLat - minLat;
+  const scale = Math.min((W - 2 * PAD) / spanX, (H - 2 * PAD) / spanY);
+  const offX = (W - 2 * PAD - spanX * scale) / 2, offY = (H - 2 * PAD - spanY * scale) / 2;
+  const X = lng => PAD + offX + (lng - minLng) * kx * scale;
+  const Y = lat => H - PAD - offY - (lat - minLat) * scale;
+
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#94a3b8'; ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+
+  // 緯線・経線グリッド(4分割)と目盛ラベル
+  ctx.strokeStyle = '#e2e8f0'; ctx.fillStyle = '#64748b';
+  ctx.font = '13px sans-serif'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const lat = minLat + spanY * i / 4, lng = minLng + (maxLng - minLng) * i / 4;
+    ctx.beginPath(); ctx.moveTo(PAD, Y(lat)); ctx.lineTo(W - PAD, Y(lat)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(lng), PAD); ctx.lineTo(X(lng), H - PAD); ctx.stroke();
+    ctx.textAlign = 'right';  ctx.fillText(lat.toFixed(4), PAD - 6, Y(lat) + 4);
+    ctx.textAlign = 'center'; ctx.fillText(lng.toFixed(4), X(lng), H - PAD + 18);
+  }
+
+  // 航跡(区間ごとに実線。切れ目はつながない)
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 3;
+  for (const seg of segs) {
+    if (seg.length < 2) continue;
+    ctx.beginPath();
+    seg.forEach((p, i) => i === 0 ? ctx.moveTo(X(p.lng), Y(p.lat)) : ctx.lineTo(X(p.lng), Y(p.lat)));
+    ctx.stroke();
+  }
+
+  // 開始・終了マーカー
+  const drawStart = (lat, lng) => {
+    ctx.fillStyle = '#059669';
+    ctx.beginPath(); ctx.arc(X(lng), Y(lat), 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#065f46'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('開始', X(lng) + 12, Y(lat) + 5);
+  };
+  const drawEnd = (lat, lng) => {
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(X(lng) - 7, Y(lat) - 7, 14, 14);
+    ctx.fillStyle = '#991b1b'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('終了', X(lng) + 12, Y(lat) + 5);
+  };
+  if (pts.length) {
+    drawStart(pts[0].lat, pts[0].lng);
+    drawEnd(pts[pts.length - 1].lat, pts[pts.length - 1].lng);
+  } else {
+    if (sPt) drawStart(sPt[0], sPt[1]);
+    if (ePt) drawEnd(ePt[0], ePt[1]);
+  }
+
+  // 観察地点(番号=観察ログNo)
+  for (const o of obsPts) {
+    ctx.fillStyle = '#f59e0b'; ctx.strokeStyle = '#b45309'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(o.lng), Y(o.lat), 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(o.no), X(o.lng), Y(o.lat) + 4);
+  }
+
+  // スケールバー(下部左)
+  const mPerPx = 111320 / scale; // 緯度1度≒111.32km
+  const targetM = mPerPx * 150;
+  const nice = [10,20,50,100,200,500,1000,2000,5000,10000,20000,50000].find(n => n >= targetM) || 100000;
+  const barPx = nice / mPerPx;
+  const bx = PAD, by = H - 28;
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + barPx, by); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx, by - 5); ctx.lineTo(bx, by + 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx + barPx, by - 5); ctx.lineTo(bx + barPx, by + 5); ctx.stroke();
+  ctx.fillStyle = '#0f172a'; ctx.font = '13px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(nice >= 1000 ? (nice / 1000) + ' km' : nice + ' m', bx + barPx + 8, by + 4);
+
+  // 方位(N↑)
+  ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('N', W - 40, 38);
+  ctx.beginPath(); ctx.moveTo(W - 40, 60); ctx.lineTo(W - 40, 44); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W - 40, 44); ctx.lineTo(W - 45, 52); ctx.moveTo(W - 40, 44); ctx.lineTo(W - 35, 52); ctx.stroke();
+
+  return cv.toDataURL('image/png');
+}
+
+/* PDF版日報: 画面イメージからPDF化(日本語対応)。html2canvas + jsPDF を使用 */
+/* 1記録分の日報ページ(HTML配列)を組み立てる。単票・まとめ出力で共用 */
+async function buildReportPagesFor(rec) {
+  const v = rec.values;
+  const esc2 = s => esc(String(s ?? ''));
+  const cell = (label, val) => `<tr><td style="background:#e0f2fe;font-weight:bold;padding:5px 8px;border:1px solid #94a3b8;white-space:nowrap">${esc2(label)}</td><td style="padding:5px 8px;border:1px solid #94a3b8">${esc2(val)}</td></tr>`;
+  const gpsFmt = s => { const p = parseGps(s); return p ? `${p[0].toFixed(5)}, ${p[1].toFixed(5)}` : ''; };
+  const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+  const rangeOf = k => { const n = log.map(e => parseFloat(e[k])).filter(x => isFinite(x)); return n.length ? (Math.min(...n) === Math.max(...n) ? String(Math.min(...n)) : `${Math.min(...n)}〜${Math.max(...n)}`) : ''; };
+
+  // ページ1: 基本情報
+  let p1 = `<h2 style="text-align:center;color:#0c4a6e;margin:0 0 6px">調 査 日 報</h2>`;
+  if (v.title) p1 += `<div style="text-align:center;color:#0369a1;font-weight:bold;font-size:18px;margin-bottom:10px">${esc2(v.title)}</div>`;
+  p1 += `<table style="width:100%;border-collapse:collapse;font-size:13px">`;
+  p1 += cell('年月日', v.date) + cell('場所', [v.seaArea, v.location].filter(Boolean).join(' '));
+  p1 += `<tr><td style="background:#e0f2fe;font-weight:bold;padding:5px 8px;border:1px solid #94a3b8">緯度経度</td><td style="padding:5px 8px;border:1px solid #94a3b8" colspan="3">${[v.gpsStart && '開始 ' + gpsFmt(v.gpsStart), v.gpsEnd && '終了 ' + gpsFmt(v.gpsEnd)].filter(Boolean).join('  /  ')}</td></tr>`;
+  p1 += cell('目的', v.purpose) + cell('使用船', v.boat) + cell('使用機材', v.equipment) + cell('作成者', v.crew);
+  p1 += cell('天候', v.weather) + cell('風', [v.wind, v.windSpeed && v.windSpeed + 'm/s'].filter(Boolean).join(' '));
+  p1 += cell('風向', v.windDir) + cell('波高', [v.wave, v.waveHeight && v.waveHeight + 'm'].filter(Boolean).join(' '));
+  p1 += cell('視界', v.visibility ? v.visibility + ' m' : '') + cell('水温', rangeOf('temp') ? rangeOf('temp') + ' ℃' : '');
+  p1 += cell('水深', rangeOf('depth') ? rangeOf('depth') + ' m' : '');
+  p1 += `</table>`;
+  for (const [lab, val] of [['調査内容', v.caught], ['備考', v.remarks], ['メモ', v.memo]]) {
+    if (!val) continue;
+    p1 += `<div style="background:#0284c7;color:#fff;font-weight:bold;padding:5px 8px;margin-top:10px">${esc2(lab)}</div><div style="border:1px solid #94a3b8;padding:6px 8px;white-space:pre-wrap;font-size:13px">${esc2(val)}</div>`;
+  }
+  // 出現生物まとめ
+  const tally = speciesTally(v); // 量の多い順(回数/多数・群れ・数を考慮)
+  if (tally.length) {
+    const maxS = tally[0].score;
+    p1 += `<div style="background:#059669;color:#fff;font-weight:bold;padding:5px 8px;margin-top:10px">出現生物 (${tally.length}種・多い順)</div>`;
+    p1 += `<div style="border:1px solid #94a3b8;padding:6px 8px">`;
+    for (const o of tally) {
+      const pct = Math.max(10, Math.round(o.score / maxS * 100)), col = abundanceColor(o.score);
+      p1 += `<div style="display:flex;align-items:center;gap:6px;margin:2px 0;font-size:12px">
+        <div style="flex:1;position:relative;background:#f1f5f9;border-radius:4px;height:16px;overflow:hidden">
+          <div style="position:absolute;left:0;top:0;bottom:0;width:${pct}%;background:${col};opacity:.3"></div>
+          <div style="position:absolute;left:6px;top:0;bottom:0;display:flex;align-items:center">${esc2(o.name)}</div>
+        </div>
+        <span style="flex:0 0 auto;color:${col};font-weight:bold;min-width:54px;text-align:right">${esc2(abundanceLabel(o))}</span>
+      </div>`;
+    }
+    p1 += `</div>`;
+  }
+
+  // 観察ログのページ。短ければ従来の詳細表(緯度経度つき)、長ければ2段組で1ページに詰める。
+  // それでも入らなければページ分割。写真は必ず別ページへ。
+  const obsHeader = first => `<div style="background:#0284c7;color:#fff;font-weight:bold;padding:5px 8px;margin-bottom:6px">観察ログ(時系列)${first ? '' : '（続き）'}</div>`;
+  const rows = log.map((e, i) => {
+    const loc = obsLocation(rec, e);
+    return { no: i + 1, time: esc2(e.time), loc: loc ? loc[0].toFixed(5) + ', ' + loc[1].toFixed(5) : '', depth: esc2(e.depth), temp: esc2(e.temp), rem: esc2(e.remarks) };
+  });
+  // 詳細表(6列・緯度経度つき)
+  const fullTable = rs => {
+    let t = `<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="background:#0ea5e9;color:#fff">`;
+    ['No', '時刻', '緯度経度', '水深(m)', '水温(℃)', '観察したもの'].forEach(h => t += `<th style="border:1px solid #94a3b8;padding:4px">${h}</th>`);
+    t += `</tr>`;
+    for (const r of rs) t += `<tr><td style="border:1px solid #94a3b8;padding:4px;text-align:center">${r.no}</td><td style="border:1px solid #94a3b8;padding:4px;text-align:center">${r.time}</td><td style="border:1px solid #94a3b8;padding:4px;text-align:center;font-size:10px">${r.loc}</td><td style="border:1px solid #94a3b8;padding:4px;text-align:center">${r.depth}</td><td style="border:1px solid #94a3b8;padding:4px;text-align:center">${r.temp}</td><td style="border:1px solid #94a3b8;padding:4px">${r.rem}</td></tr>`;
+    return t + `</table>`;
+  };
+  // コンパクト表(5列・緯度経度は省略=地図/Excelで確認可)。2段組用
+  const compactTable = rs => {
+    let t = `<table style="width:100%;border-collapse:collapse;font-size:11px"><tr style="background:#0ea5e9;color:#fff">`;
+    ['No', '時刻', '水深', '水温', '観察したもの'].forEach(h => t += `<th style="border:1px solid #94a3b8;padding:3px">${h}</th>`);
+    t += `</tr>`;
+    for (const r of rs) t += `<tr><td style="border:1px solid #94a3b8;padding:3px;text-align:center">${r.no}</td><td style="border:1px solid #94a3b8;padding:3px;text-align:center">${r.time}</td><td style="border:1px solid #94a3b8;padding:3px;text-align:center">${r.depth}</td><td style="border:1px solid #94a3b8;padding:3px;text-align:center">${r.temp}</td><td style="border:1px solid #94a3b8;padding:3px">${r.rem}</td></tr>`;
+    return t + `</table>`;
+  };
+  const obsPages = [];
+  if (!rows.length) {
+    obsPages.push(obsHeader(true) + `<div style="border:1px solid #94a3b8;padding:6px">(記録なし)</div>`);
+  } else if (rows.length <= 12) {
+    obsPages.push(obsHeader(true) + fullTable(rows)); // 短い時は詳細表のまま
+  } else {
+    const PER_PAGE = 44; // 2列×22行/ページ(読みやすさを保てる密度)
+    for (let start = 0; start < rows.length; start += PER_PAGE) {
+      const chunk = rows.slice(start, start + PER_PAGE);
+      const half = Math.ceil(chunk.length / 2);
+      const left = chunk.slice(0, half), right = chunk.slice(half);
+      const body = `<div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1">${compactTable(left)}</div><div style="flex:1">${right.length ? compactTable(right) : ''}</div></div>`;
+      obsPages.push(obsHeader(start === 0) + body);
+    }
+  }
+
+  // 写真ページ(観察ログとは別ページ。多ければ6枚ずつ分割)
+  const photos = v.photos ? JSON.parse(v.photos) : [];
+  const photoPages = [];
+  for (let start = 0; start < photos.length; start += 6) {
+    const chunk = photos.slice(start, start + 6);
+    let ph = `<div style="background:#0284c7;color:#fff;font-weight:bold;padding:5px 8px;margin-bottom:6px">写真${photos.length > 6 ? `（${start + 1}〜${start + chunk.length}/${photos.length}）` : ''}</div><div style="display:flex;flex-wrap:wrap;gap:8px">`;
+    chunk.forEach((src, k) => ph += `<div style="width:48%"><div style="font-size:11px;color:#0369a1;font-weight:bold">写真 ${start + k + 1}</div><img src="${src}" style="width:100%;border:1px solid #cbd5e1"></div>`);
+    ph += `</div>`;
+    photoPages.push(ph);
+  }
+
+  // 航跡図ページ
+  const mapImg = await renderTrackImage(rec);
+  const pages = [p1, ...obsPages, ...photoPages];
+  if (mapImg) pages.push(`<div style="background:#0284c7;color:#fff;font-weight:bold;padding:5px 8px;margin-bottom:6px">航跡図</div><img src="${mapImg}" style="width:100%">`);
+  return pages;
+}
+
+/* ページ配列をPDFへ追加(複数記録の連結にも対応) */
+async function addReportPagesToPdf(pdf, pages) {
+  const PW = 210, PH = 297;
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:absolute;left:-99999px;top:0';
+  document.body.appendChild(holder);
+  try {
+    for (const html of pages) {
+      const el = document.createElement('div');
+      el.style.cssText = 'width:760px;background:#fff;padding:20px;box-sizing:border-box;font-family:sans-serif;color:#0f172a';
+      el.innerHTML = html;
+      holder.appendChild(el);
+      const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#fff' });
+      let w = PW, h = canvas.height * PW / canvas.width;
+      if (h > PH) { h = PH; w = canvas.width * PH / canvas.height; }
+      if (pdf.__started) pdf.addPage(); else pdf.__started = true;
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.85), 'JPEG', (PW - w) / 2, 0, w, h);
+      holder.removeChild(el);
+    }
+  } finally {
+    document.body.removeChild(holder);
+  }
+}
+
+const safeName = s => String(s).replace(/[\\/:*?"<>|]/g, '_');
+
+async function exportReportPDF() {
+  const rec = getRecords().find(r => r.id === detailId);
+  if (!rec) return;
+  if (typeof html2canvas === 'undefined' || !window.jspdf) { alert('PDF用ライブラリを読み込めませんでした。オンラインでページを再読み込みしてください。'); return; }
+  toast('PDFを作成中…');
+  try {
+    const pages = await buildReportPagesFor(rec);
+    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    await addReportPagesToPdf(pdf, pages);
+    const v = rec.values;
+    pdf.save(['調査日報', v.date || '', (v.time || '').replace(':', ''), safeName(v.title || v.seaArea || v.location || '')].filter(Boolean).join('_') + '.pdf');
+    toast('PDF日報を出力しました');
+  } catch (e) { alert('PDF出力に失敗しました: ' + e.message); }
+}
+
+/* まとめてPDF: 記録ごとの日報PDFを作り、1つのZIPで出力 */
+async function exportBulkPDF(ids) {
+  if (!ids.length) { toast('少なくとも1件選んでください'); return; }
+  if (typeof html2canvas === 'undefined' || !window.jspdf || typeof JSZip === 'undefined') { alert('出力用ライブラリを読み込めませんでした。オンラインで再読み込みしてください。'); return; }
+  const recs = getRecords().filter(r => ids.includes(r.id))
+    .sort((a, b) => ((a.values.date || '') + (a.values.time || '')).localeCompare((b.values.date || '') + (b.values.time || '')));
+  toast(`PDF日報を作成中…(${recs.length}件)`);
+  try {
+    const zip = new JSZip();
+    const used = {};
+    const safe = s => String(s).replace(/[\\/:*?"<>|]/g, '_');
+    for (const rec of recs) {
+      const v = rec.values;
+      const pages = await buildReportPagesFor(rec);
+      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+      await addReportPagesToPdf(pdf, pages);
+      let fn = ['調査日報', v.date || '', (v.time || '').replace(':', ''), safe(v.title || v.seaArea || v.location || '')].filter(Boolean).join('_') + '.pdf';
+      if (used[fn]) fn = fn.replace(/\.pdf$/, `_${used[fn]}.pdf`);
+      used[fn] = (used[fn] || 0) + 1;
+      zip.file(fn, pdf.output('blob'));
+    }
+    const content = await zip.generateAsync({ type: 'blob' });
+    downloadBlob(content, `日報PDF_${todayStr()}_${recs.length}件.zip`);
+    toast(`${recs.length}件の日報PDFを出力しました`);
+  } catch (e) { alert('PDF出力に失敗しました: ' + e.message); }
+}
+
+/* ExcelJS版: 航跡図画像を埋め込んだ日報 */
+async function exportReportWithMap(recArg, returnBlob) {
+  const rec = recArg || getRecords().find(r => r.id === detailId);
+  if (!rec) return;
+  const v = rec.values;
+  const fields = getFields();
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('調査日報', {
+    pageSetup: {
+      paperSize: 9, orientation: 'portrait', // A4縦
+      fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: 0.5, right: 0.5, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
+    },
+  });
+  ws.columns = [{ width: 12 }, { width: 13 }, { width: 12 }, { width: 9 }, { width: 10 }, { width: 22 }];
+
+  const thin = { style: 'thin', color: { argb: 'FF94A3B8' } };
+  const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+  const FILL = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  let r = 1;
+
+  const cell = (row, col, val, opt = {}) => {
+    const c = ws.getRow(row).getCell(col);
+    c.value = val;
+    if (opt.font) c.font = opt.font;
+    if (opt.fill) c.fill = opt.fill;
+    if (opt.border) c.border = opt.border;
+    if (opt.align) c.alignment = opt.align;
+    return c;
+  };
+  // 結合セルの「相手側」はスタイルのみ設定(値を書くと結合元の値が消えるため)
+  const styleCell = (row, col, opt = {}) => {
+    const c = ws.getRow(row).getCell(col);
+    if (opt.font) c.font = opt.font;
+    if (opt.fill) c.fill = opt.fill;
+    if (opt.border) c.border = opt.border;
+    if (opt.align) c.alignment = opt.align;
+    return c;
+  };
+  const styleLabel = { font: { bold: true, size: 10 }, fill: FILL('FFE0F2FE'), border: BORDER, align: { vertical: 'middle' } };
+  const styleValue = { border: BORDER, align: { wrapText: true, vertical: 'middle' } };
+  const styleSection = { font: { bold: true, size: 12, color: { argb: 'FFFFFFFF' } }, fill: FILL('FF0284C7'), align: { vertical: 'middle' } };
+  const styleTh = { font: { bold: true, size: 10, color: { argb: 'FFFFFFFF' } }, fill: FILL('FF0EA5E9'), border: BORDER, align: { horizontal: 'center', vertical: 'middle' } };
+  const styleTdC = { border: BORDER, align: { horizontal: 'center', vertical: 'middle' } };
+  const styleTdW = { border: BORDER, align: { wrapText: true, vertical: 'middle' } };
+
+  const fullRow = (label, styleHdr) => { ws.mergeCells(r, 1, r, 6); cell(r, 1, label, styleHdr); ws.getRow(r).height = 22; r++; };
+  const gpsFmt = s => { const p = parseGps(s); return p ? `${p[0].toFixed(5)}, ${p[1].toFixed(5)}` : ''; };
+
+  // ===== 1ページ目: 基本情報 =====
+  ws.mergeCells(r, 1, r, 6);
+  cell(r, 1, '調 査 日 報', { font: { bold: true, size: 16, color: { argb: 'FF0C4A6E' } }, align: { horizontal: 'center', vertical: 'middle' } });
+  ws.getRow(r).height = 30; r++;
+  if (v.title) {
+    ws.mergeCells(r, 1, r, 6);
+    cell(r, 1, v.title, { font: { bold: true, size: 13, color: { argb: 'FF0369A1' } }, align: { horizontal: 'center', vertical: 'middle' } });
+    ws.getRow(r).height = 22; r++;
+  }
+  r++;
+
+  // 観察ログから水温・水深の範囲を集計(1ページ目のサマリ用)
+  const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+  const rangeOf = kk => {
+    const nums = log.map(e => parseFloat(e[kk])).filter(n => isFinite(n));
+    if (!nums.length) return '';
+    const lo = Math.min(...nums), hi = Math.max(...nums);
+    return lo === hi ? String(lo) : `${lo}〜${hi}`;
+  };
+  const place = [v.seaArea, v.location].filter(Boolean).join(' ');
+  const gpsText = [v.gpsStart && '開始 ' + gpsFmt(v.gpsStart), v.gpsEnd && '終了 ' + gpsFmt(v.gpsEnd)]
+    .filter(Boolean).join('  /  ') || gpsFmt(v.gpsStart);
+  // 基本情報の項目(ラベルと値)。順番はご指定どおり
+  const basic = [
+    ['年月日', v.date || ''],
+    ['場所', place],
+    ['緯度経度', gpsText],
+    ['目的', v.purpose || ''],
+    ['使用船', v.boat || ''],
+    ['使用機材', v.equipment || ''],
+    ['作成者', v.crew || ''],
+    ['天候', v.weather || ''],
+    ['風向', v.windDir || ''],
+    ['風', v.wind || ''],
+    ['波高', v.wave || ''],
+    ['視界', v.visibility ? `${v.visibility} m` : ''],
+    ['水温', rangeOf('temp') ? `${rangeOf('temp')} ℃` : ''],
+    ['水深', rangeOf('depth') ? `${rangeOf('depth')} m` : ''],
+  ];
+  // 「緯度経度」は横長なので1行フル幅、それ以外は2項目/行
+  for (let i = 0; i < basic.length; i += 2) {
+    const a = basic[i], b = basic[i + 1];
+    const wide = a[0] === '緯度経度';
+    if (wide) {
+      cell(r, 1, a[0], styleLabel);
+      ws.mergeCells(r, 2, r, 6);
+      cell(r, 2, a[1], styleValue);
+      for (let c = 3; c <= 6; c++) styleCell(r, c, styleValue);
+      ws.getRow(r).height = 20; r++;
+      i -= 1; // 次のループでbは未処理→1個戻す
+      continue;
+    }
+    cell(r, 1, a[0], styleLabel);
+    ws.mergeCells(r, 2, r, 3);
+    cell(r, 2, a[1], styleValue); styleCell(r, 3, styleValue);
+    if (b) {
+      cell(r, 4, b[0], styleLabel);
+      ws.mergeCells(r, 5, r, 6);
+      cell(r, 5, b[1], styleValue); styleCell(r, 6, styleValue);
+    }
+    ws.getRow(r).height = 20; r++;
+  }
+
+  // 備考・採集内容・メモ(1ページ目、フル幅ブロック)
+  const blocks = [['調査内容', v.caught], ['備考', v.remarks], ['メモ', v.memo]];
+  for (const [label, val] of blocks) {
+    if (!val) continue;
+    fullRow(label, styleSection);
+    ws.mergeCells(r, 1, r, 6);
+    cell(r, 1, val, styleValue);
+    const lines = Math.max(2, String(val).split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 55)), 0));
+    ws.getRow(r).height = lines * 15 + 6; r++;
+  }
+  // 出現生物まとめ(多い順・出現量つき)
+  const spTally = speciesTally(v);
+  if (spTally.length) {
+    fullRow(`出現生物 (${spTally.length}種・多い順)`, styleSection);
+    const spText = spTally.map(o => (o.score > 1 || o.tentative) ? `${o.name}（${abundanceLabel(o)}）` : o.name).join('、');
+    ws.mergeCells(r, 1, r, 6);
+    cell(r, 1, spText, styleValue);
+    const lines = Math.max(1, Math.ceil(spText.length / 55));
+    ws.getRow(r).height = lines * 15 + 6; r++;
+  }
+
+  // ===== 2ページ目: 観察ログ + 写真 =====
+  ws.getRow(r).addPageBreak();
+  r++;
+  fullRow('観察ログ(時系列)', styleSection);
+  ['No', '時刻', '緯度経度', '水深(m)', '水温(℃)', '観察したもの'].forEach((h, i) => cell(r, i + 1, h, styleTh));
+  ws.getRow(r).height = 18; r++;
+  log.forEach((e, i) => {
+    const loc = obsLocation(rec, e); // GPS航跡と時刻を照合した推定地点
+    cell(r, 1, i + 1, styleTdC);
+    cell(r, 2, e.time || '', styleTdC);
+    cell(r, 3, loc ? `${loc[0].toFixed(5)}, ${loc[1].toFixed(5)}` : '', styleTdC);
+    cell(r, 4, e.depth !== '' && e.depth != null ? Number(e.depth) : '', styleTdC);
+    cell(r, 5, e.temp !== '' && e.temp != null ? Number(e.temp) : '', styleTdC);
+    cell(r, 6, e.remarks || '', styleTdW);
+    ws.getRow(r).height = Math.max(1, Math.ceil((e.remarks || '').length / 22)) * 15 + 6;
+    r++;
+  });
+  if (!log.length) { ws.mergeCells(r, 1, r, 6); cell(r, 1, '(記録なし)', styleValue); r++; }
+
+  // 写真(番号つき・横長ボックスにフィット。観察ログの「観察したもの」から写真Noで参照できる)
+  const photos = v.photos ? JSON.parse(v.photos) : [];
+  if (photos.length) {
+    r++;
+    fullRow(`写真 (${photos.length}枚)`, styleSection);
+    const BOX_W = 300, BOX_H = 200; // 横長ボックス(3:2)。2枚/行
+    const ROWS_PER_IMG = Math.ceil((BOX_H + 18) / 19) + 1;
+    const sizeOf = url => new Promise(res => {
+      const im = new Image();
+      im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight });
+      im.onerror = () => res({ w: 3, h: 2 });
+      im.src = url;
+    });
+    for (let i = 0; i < photos.length; i++) {
+      // 番号ラベル
+      cell(r, (i % 2) * 3 + 1, `写真 ${i + 1}`, { font: { bold: true, size: 10, color: { argb: 'FF0369A1' } } });
+      if (i % 2 === 1 || i === photos.length - 1) {
+        r++;
+        const { w, h } = await sizeOf(photos[i]);
+        // この行に載せる写真(1〜2枚)を配置
+        const start = (i % 2 === 1) ? i - 1 : i;
+        for (let j = start; j <= i; j++) {
+          const dim = await sizeOf(photos[j]);
+          const scale = Math.min(BOX_W / dim.w, BOX_H / dim.h);
+          const dw = Math.round(dim.w * scale), dh = Math.round(dim.h * scale);
+          const base64 = photos[j].replace(/^data:image\/\w+;base64,/, '');
+          const imgId = wb.addImage({ base64, extension: 'jpeg' });
+          ws.addImage(imgId, { tl: { col: (j % 2) * 3 + 0.05, row: r - 1 }, ext: { width: dw, height: dh } });
+        }
+        r += ROWS_PER_IMG;
+      }
+    }
+    r++;
+  }
+
+  // ===== 3ページ目: 航跡図 =====
+  const img = await renderTrackImage(rec);
+  if (img) {
+    ws.getRow(r).addPageBreak();
+    r++;
+    fullRow('航跡図', styleSection);
+    const imgId = wb.addImage({ base64: img, extension: 'png' });
+    const IMG_W = 620, IMG_H = 397;
+    ws.addImage(imgId, { tl: { col: 0, row: r - 1 }, ext: { width: IMG_W, height: IMG_H } });
+    r += Math.ceil(IMG_H / 19) + 1;
+    ws.mergeCells(r, 1, r, 6);
+    cell(r, 1, '青線=航跡 / ●開始 ■終了 / 橙丸=観察地点(番号は観察ログNo) / 細い青系の線=等深線(数値は水深m) / 背景: 海底地形図', { font: { size: 9, color: { argb: 'FF64748B' } } });
+    r++;
+  }
+
+  r++;
+  cell(r, 1, `出力日時: ${new Date().toLocaleString('ja-JP')}`, { font: { size: 9, color: { argb: 'FF64748B' } } });
+
+  // 出力
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const safe = s => String(s).replace(/[\\/:*?"<>|]/g, '_');
+  const filename = ['調査日報', v.date || '', (v.time || '').replace(':', ''), safe(v.title || v.seaArea || v.location || '')].filter(Boolean).join('_') + '.xlsx';
+  if (returnBlob) return { blob, filename }; // まとめ出力用にBlobを返す
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(img ? '航跡図つき日報を出力しました' : '日報を出力しました(GPSデータなし)');
+}
+
+function exportReportBasic() {
+  const rec = getRecords().find(r => r.id === detailId);
+  if (!rec) return;
+  const v = rec.values;
+  const fields = getFields();
+
+  // スタイル定義(xlsx-js-style。通常版XLSXでは無視されるが出力自体は可能)
+  const BD = { style: 'thin', color: { rgb: '94A3B8' } };
+  const BORDER = { top: BD, bottom: BD, left: BD, right: BD };
+  const S = {
+    title:   { font: { bold: true, sz: 16, color: { rgb: '0C4A6E' } }, alignment: { horizontal: 'center', vertical: 'center' } },
+    label:   { font: { bold: true, sz: 10 }, fill: { fgColor: { rgb: 'E0F2FE' } }, border: BORDER, alignment: { vertical: 'center' } },
+    value:   { border: BORDER, alignment: { wrapText: true, vertical: 'center' } },
+    section: { font: { bold: true, sz: 12, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '0284C7' } }, alignment: { vertical: 'center' } },
+    th:      { font: { bold: true, sz: 10, color: { rgb: 'FFFFFF' } }, fill: { fgColor: { rgb: '0EA5E9' } }, border: BORDER, alignment: { horizontal: 'center', vertical: 'center' } },
+    td:      { border: BORDER, alignment: { vertical: 'center' } },
+    tdC:     { border: BORDER, alignment: { horizontal: 'center', vertical: 'center' } },
+    tdWrap:  { border: BORDER, alignment: { wrapText: true, vertical: 'center' } },
+    foot:    { font: { sz: 9, color: { rgb: '64748B' } } },
+  };
+  const c = (val, s) => ({ v: val ?? '', t: typeof val === 'number' ? 'n' : 's', s });
+
+  const aoa = [];
+  const merges = [];
+  const rowHeights = [];
+  let r = 0;
+  const addRow = (cells, hpt) => { aoa.push(cells); if (hpt) rowHeights[r] = { hpt }; return r++; };
+  const mergeRow = (row, c1, c2) => merges.push({ s: { r: row, c: c1 }, e: { r: row, c: c2 } });
+
+  // タイトル
+  mergeRow(addRow([c('調 査 日 報', S.title)], 30), 0, 5);
+  addRow([]);
+
+  // 基本情報(1行テキスト系の項目を2項目ずつ配置。ユーザー追加項目も自動で載る)
+  const singles = fields.filter(f => !['obslog', 'photos', 'multiline', 'gpslog'].includes(f.type));
+  // GPS開始・終了は同じ行に並べる
+  const iEnd = singles.findIndex(f => f.key === 'gpsEnd');
+  const iStart = singles.findIndex(f => f.key === 'gpsStart');
+  if (iStart >= 0 && iEnd >= 0 && iEnd !== iStart + 1) {
+    const [gpsEndField] = singles.splice(iEnd, 1);
+    singles.splice(singles.findIndex(f => f.key === 'gpsStart') + 1, 0, gpsEndField);
+  }
+  // 日報用の短縮ラベル(列幅に収めるため)
+  const SHORT_LABELS = { gpsStart: 'GPS(開始)', gpsEnd: 'GPS(終了)' };
+  const shortLabel = f => SHORT_LABELS[f.key] || f.label;
+  const fmt = f => {
+    const val = v[f.key] ?? '';
+    return val && f.unit ? `${val} ${f.unit}` : val;
+  };
+  for (let i = 0; i < singles.length; i += 2) {
+    const f1 = singles[i], f2 = singles[i + 1];
+    const row = addRow([
+      c(shortLabel(f1), S.label), c(fmt(f1), S.value), c('', S.value),
+      f2 ? c(shortLabel(f2), S.label) : c('', null), f2 ? c(fmt(f2), S.value) : c('', null), f2 ? c('', S.value) : c('', null),
+    ], 20);
+    mergeRow(row, 1, 2);
+    if (f2) mergeRow(row, 4, 5);
+  }
+
+  // 出現生物まとめ(多い順・出現量つき)
+  const spTally0 = speciesTally(v);
+  if (spTally0.length) {
+    addRow([]);
+    mergeRow(addRow([c(`出現生物 (${spTally0.length}種・多い順)`, S.section)], 20), 0, 5);
+    const spText0 = spTally0.map(o => (o.score > 1 || o.tentative) ? `${o.name}（${abundanceLabel(o)}）` : o.name).join('、');
+    const row0 = addRow([c(spText0, S.value), c('', S.value), c('', S.value), c('', S.value), c('', S.value), c('', S.value)], Math.max(1, Math.ceil(spText0.length / 55)) * 15 + 6);
+    mergeRow(row0, 0, 5);
+  }
+
+  // 観察ログ
+  const log = v.obsLog ? JSON.parse(v.obsLog) : [];
+  addRow([]);
+  mergeRow(addRow([c('観察ログ(時系列)', S.section)], 22), 0, 5);
+  addRow([c('No', S.th), c('時刻', S.th), c('水深(m)', S.th), c('水温(℃)', S.th), c('備考(生物名・見えた景色など)', S.th), c('', S.th)], 18);
+  mergeRow(r - 1, 4, 5);
+  log.forEach((e, i) => {
+    const lines = Math.max(1, Math.ceil((e.remarks || '').length / 28));
+    const row = addRow([
+      c(i + 1, S.tdC), c(e.time || '', S.tdC),
+      c(e.depth !== '' && e.depth != null ? Number(e.depth) : '', S.tdC),
+      c(e.temp !== '' && e.temp != null ? Number(e.temp) : '', S.tdC),
+      c(e.remarks || '', S.tdWrap), c('', S.tdWrap),
+    ], lines * 16 + 6);
+    mergeRow(row, 4, 5);
+  });
+  if (!log.length) { mergeRow(addRow([c('(記録なし)', S.td), c('', S.td), c('', S.td), c('', S.td), c('', S.td), c('', S.td)], 18), 0, 5); }
+
+  // 複数行の項目(採集内容・メモ・備考・ユーザー追加の複数行項目)
+  for (const f of fields.filter(f => f.type === 'multiline')) {
+    const val = v[f.key] ?? '';
+    addRow([]);
+    mergeRow(addRow([c(f.label, S.section)], 20), 0, 5);
+    const lines = Math.max(2, val.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 55)), 0));
+    const row = addRow([c(val, S.value), c('', S.value), c('', S.value), c('', S.value), c('', S.value), c('', S.value)], lines * 15 + 6);
+    mergeRow(row, 0, 5);
+  }
+
+  addRow([]);
+  addRow([c(`出力日時: ${new Date().toLocaleString('ja-JP')}`, S.foot)]);
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = merges;
+  ws['!rows'] = rowHeights;
+  ws['!cols'] = [{ wch: 14 }, { wch: 17 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 20 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '調査日報');
+  const nameParts = ['調査日報', v.date || '', v.seaArea || v.location || ''].filter(Boolean);
+  XLSX.writeFile(wb, nameParts.join('_') + '.xlsx');
+  toast('日報を出力しました');
+}
+
+/* ========== 設定 ========== */
+function renderSettings() {
+  const fields = getFields();
+  document.getElementById('field-list').innerHTML = fields.map((f, i) => {
+    const typeNames = { text:'テキスト', multiline:'テキスト(複数行)', number:'数値', select:'選択式', date:'日付', time:'時刻', gps:'GPS', photos:'写真', obslog:'観察ログ', gpslog:'GPSログ' };
+    return `<div class="field-list-item">
+      <span>${esc(f.label)}${f.unit ? `(${esc(f.unit)})` : ''} <span class="t">${typeNames[f.type] || f.type}</span></span>
+      <span>
+        <button class="field-move" onclick="renameField('${f.key}')" title="項目名を変更">✏️</button>
+        <button class="field-move" ${i === 0 ? 'disabled' : ''} onclick="moveField('${f.key}', -1)">▲</button>
+        <button class="field-move" ${i === fields.length - 1 ? 'disabled' : ''} onclick="moveField('${f.key}', 1)">▼</button>
+        ${f.builtin ? '' : `<button class="btn red" style="padding:6px 12px;font-size:13px;margin-left:4px" onclick="removeField('${f.key}')">削除</button>`}
+      </span>
+    </div>`;
+  }).join('');
+  const msilInput = document.getElementById('msil-key');
+  if (msilInput) msilInput.value = getMsilKey();
+  const records = getRecords();
+  const kb = JSON.stringify(records).length / 1024;
+  const store = _idbFailed ? 'ブラウザ内(制限あり)' : 'アプリ内(IndexedDB・大容量)';
+  document.getElementById('stats').textContent =
+    `記録件数: ${records.length}件 / データ量: 約${kb < 1024 ? kb.toFixed(0) + 'KB' : (kb / 1024).toFixed(1) + 'MB'} / 保存先: ${store}`;
+  renderFbCard();
+}
+
+function addField(){
+  const label = document.getElementById('nf-label').value.trim();
+  if (!label) { alert('項目名を入力してください'); return; }
+  const fields = getFields();
+  if (fields.some(f => f.label === label)) { alert('同じ名前の項目があります'); return; }
+  const type = document.getElementById('nf-type').value;
+  const unit = document.getElementById('nf-unit').value.trim();
+  const optionsRaw = document.getElementById('nf-options').value.trim();
+  const def = {
+    key: 'custom_' + Date.now(),
+    label, type, builtin: false,
+  };
+  if (unit) def.unit = unit;
+  if (type === 'select') {
+    def.options = optionsRaw.split(/[,、]/).map(s => s.trim()).filter(Boolean);
+    if (!def.options.length) { alert('選択式の場合は選択肢を入力してください'); return; }
+  }
+  fields.push(def);
+  setFields(fields);
+  document.getElementById('nf-label').value = '';
+  document.getElementById('nf-unit').value = '';
+  document.getElementById('nf-options').value = '';
+  toast('項目を追加しました');
+  renderSettings();
+}
+
+/* 項目名(ラベル)の変更。既存記録の値はそのまま、表示名だけ変わる */
+function renameField(key) {
+  const fields = getFields();
+  const f = fields.find(x => x.key === key); if (!f) return;
+  const nl = prompt('項目名を変更', f.label);
+  if (nl == null) return;
+  const t = nl.trim();
+  if (!t) { alert('項目名を入力してください'); return; }
+  if (fields.some(x => x.key !== key && x.label === t)) { alert('同じ名前の項目があります'); return; }
+  f.label = t;
+  setFields(fields);
+  renderSettings();
+  toast('項目名を変更しました');
+}
+
+/* 記録項目の並び替え(入力フォーム・詳細・日報の順序に反映) */
+function moveField(key, delta) {
+  const fields = getFields();
+  const i = fields.findIndex(f => f.key === key);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= fields.length) return;
+  [fields[i], fields[j]] = [fields[j], fields[i]];
+  setFields(fields);
+  renderSettings();
+}
+
+function removeField(key) {
+  if (!confirm('この項目を削除しますか?(既存記録の値は残ります)')) return;
+  setFields(getFields().filter(f => f.key !== key));
+  renderSettings();
+}
+
+/* ========== バックアップ ========== */
+function backupJson() {
+  const data = { fields: getFields(), records: getRecords(), exportedAt: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `調査記録バックアップ_${todayStr()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function restoreJson(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (!Array.isArray(data.records)) throw new Error('形式が不正です');
+      if (!confirm(`バックアップ(記録${data.records.length}件)で現在のデータを置き換えますか?`)) return;
+      if (Array.isArray(data.fields)) setFields(data.fields);
+      setRecords(data.records);
+      toast('復元しました');
+      renderSettings();
+    } catch (err) {
+      alert('復元に失敗しました: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+  input.value = '';
+}
+
+/* ========== 下書き自動保存(記録中に消えない対策) ========== */
+const LS_DRAFT = 'fieldlog.draft';
+let _draftFromDb = null; // 起動時にIndexedDBから読み込む記録中データ
+function hasContent(v) {
+  // 日付・時刻・同日引き継ぎ以外に中身があるか
+  const ignore = new Set(['date', 'time', 'seaArea', 'location', 'boat', 'crew']);
+  return Object.keys(v).some(k => !ignore.has(k) && v[k] && v[k] !== '[]');
+}
+/* 記録中データの自動保存(クラッシュ・強制終了でも消えないように)。
+   新規・編集(再記録)どちらも対象。IndexedDB(耐久性が高い)とlocalStorageの両方へ保存。 */
+function saveDraft() {
+  // 記録中のGPSを取り込んでから保存(別タブ表示中でも最新の航跡を保持)
+  if (gpsSession && currentOwner() === gpsSession.ownerId) entryValues[gpsSession.key] = JSON.stringify(gpsSession.points);
+  if (!hasContent(entryValues)) return;
+  const d = { editingId: editingId || null, values: entryValues, t: Date.now() };
+  if (_db && !_idbFailed) { try { _db.transaction('kv', 'readwrite').objectStore('kv').put(d, 'draft'); } catch (e) {} }
+  try { localStorage.setItem(LS_DRAFT, JSON.stringify(d)); } catch (e) {}
+}
+function clearDraft() {
+  try { localStorage.removeItem(LS_DRAFT); } catch (e) {}
+  if (_db && !_idbFailed) { try { _db.transaction('kv', 'readwrite').objectStore('kv').delete('draft'); } catch (e) {} }
+}
+setInterval(saveDraft, 4000); // 4秒ごとに自動保存
+window.addEventListener('pagehide', saveDraft);
+window.addEventListener('blur', saveDraft);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(); }); // バックグラウンド化(iOSが終了させる前)に保存
+
+/* ========== 初期化(IndexedDBを読み込んでから描画) ========== */
+(async () => {
+  try {
+    _db = await idbOpen();
+    let recs = await idbGet('records');
+    let flds = await idbGet('fields');
+    // 旧localStorage版からの移行(初回のみ)
+    if (recs == null) { const ls = localStorage.getItem(LS_RECORDS); if (ls) { recs = JSON.parse(ls); idbSet('records', recs); } }
+    if (flds == null) { const ls = localStorage.getItem(LS_FIELDS); if (ls) { flds = JSON.parse(ls); idbSet('fields', flds); } }
+    _recordsCache = recs || [];
+    _fieldsCache = flds || null;
+    const sp = await idbGet('speciesLearned');
+    _speciesLearned = Array.isArray(sp) ? sp : [];
+    try { _draftFromDb = await idbGet('draft'); } catch (_) {}
+  } catch (e) {
+    // IndexedDB不可の環境はlocalStorageで動作
+    _idbFailed = true;
+    try { _recordsCache = JSON.parse(localStorage.getItem(LS_RECORDS) || '[]'); } catch (_) { _recordsCache = []; }
+    const lf = localStorage.getItem(LS_FIELDS); _fieldsCache = lf ? JSON.parse(lf) : null;
+    try { _speciesLearned = JSON.parse(localStorage.getItem('fieldlog.speciesLearned') || '[]'); } catch (_) { _speciesLearned = []; }
+  }
+  migrate();
+  // 記録中データの復元(IndexedDB優先、無ければlocalStorage)。新旧フォーマット両対応。
+  let draftObj = _draftFromDb || null;
+  if (!draftObj) {
+    const ls = localStorage.getItem(LS_DRAFT);
+    if (ls) { try { const p = JSON.parse(ls); draftObj = (p && p.values) ? p : { editingId: null, values: p }; } catch (e) {} }
+  }
+  let restoredEditing = false;
+  if (draftObj && draftObj.values && hasContent(draftObj.values)) {
+    entryValues = draftObj.values;
+    if (draftObj.editingId && getRecords().some(r => r.id === draftObj.editingId)) {
+      editingId = draftObj.editingId; restoredEditing = true; // 再記録(編集)中だったデータを編集画面へ復元
+    }
+  } else {
+    entryValues = newEntryValues();
+  }
+  renderEntryForm();
+  try { initFirebase(); } catch (e) {} // クラウド連携(オンライン時のみ有効)
+  if (restoredEditing) {
+    const em = document.getElementById('edit-modal'); if (em) em.classList.remove('hidden');
+    setTimeout(() => toast('前回の記録中データを復元しました'), 400);
+  } else if (draftObj && draftObj.values && hasContent(draftObj.values)) {
+    setTimeout(() => toast('前回の記録中データを復元しました'), 400);
+  }
+})();
+</script>
+</body>
+</html>
